@@ -18,6 +18,11 @@
     closeBtn.addEventListener('click', () => sidebar.classList.remove('open'));
   }
 
+  const backdrop = document.getElementById('rfBackdrop');
+  if (backdrop && sidebar) {
+    backdrop.addEventListener('click', () => sidebar.classList.remove('open'));
+  }
+
   /* ---- Auto-dismiss flash messages ---- */
   document.querySelectorAll('.rf-flash').forEach(function (el) {
     setTimeout(function () {

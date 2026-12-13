@@ -26,92 +26,48 @@
   <!-- ---- Sidebar ---- -->
   <aside class="rf-sidebar" id="rfSidebar">
     <div class="rf-sidebar-header">
-      <span class="rf-logo">
-        <i class="bi bi-play-circle-fill rf-logo-icon"></i>
+      <a href="{{ url_for('dashboard.index') }}" class="rf-logo">
+        <span class="rf-logo-mark"><i class="bi bi-play-fill"></i></span>
         <span class="rf-logo-text">RepostFlow</span>
-      </span>
-      <button class="btn btn-link rf-sidebar-toggle d-md-none" id="sidebarClose">
+      </a>
+      <button class="btn btn-link rf-sidebar-toggle d-md-none" id="sidebarClose" aria-label="Close menu">
         <i class="bi bi-x-lg"></i>
       </button>
     </div>
 
-    <nav class="rf-nav">
+    {% set groups = [
+      ('Create', [
+        ('dashboard.index', 'Overview', 'bi-grid-1x2', request.endpoint == 'dashboard.index'),
+        ('publish.index', 'Publish', 'bi-send', request.blueprint == 'publish')]),
+      ('Library', [
+        ('videos.index', 'Videos', 'bi-film', request.blueprint == 'videos'),
+        ('uploads.index', 'Upload Queue', 'bi-cloud-arrow-up', request.blueprint == 'uploads' and request.endpoint != 'uploads.history'),
+        ('uploads.history', 'Publishing History', 'bi-clock-history', request.endpoint == 'uploads.history')]),
+      ('Channels', [
+        ('channels.index', 'Channels', 'bi-broadcast-pin', request.blueprint == 'channels'),
+        ('analytics.index', 'Analytics', 'bi-bar-chart', request.blueprint == 'analytics')]),
+      ('Setup', [
+        ('automation.index', 'Automation Rules', 'bi-robot', request.blueprint == 'automation'),
+        ('settings.index', 'Settings', 'bi-gear', request.blueprint == 'settings')])
+    ] %}
+    <nav class="rf-nav" aria-label="Main">
+      {% for heading, links in groups %}
+      <div class="rf-nav-group">{{ heading }}</div>
       <ul class="rf-nav-list">
+        {% for endpoint, label, icon, active in links %}
         <li class="rf-nav-item">
-          <a href="{{ url_for('dashboard.index') }}"
-             class="rf-nav-link {% if request.endpoint == 'dashboard.index' %}active{% endif %}">
-            <i class="bi bi-grid-1x2-fill"></i>
-            <span>Overview</span>
+          <a href="{{ url_for(endpoint) }}" class="rf-nav-link {{ 'active' if active }}" {% if active %}aria-current="page"{% endif %}>
+            <i class="bi {{ icon }}{{ '-fill' if active and icon in ['bi-grid-1x2', 'bi-send', 'bi-gear', 'bi-bar-chart'] }}"></i>
+            <span>{{ label }}</span>
+            {% if endpoint == 'uploads.index' and open_uploads %}<span class="rf-nav-count">{{ open_uploads }}</span>{% endif %}
           </a>
         </li>
-        <li class="rf-nav-item">
-          <a href="{{ url_for('publish.index') }}"
-             class="rf-nav-link {% if request.blueprint == 'publish' %}active{% endif %}">
-            <i class="bi bi-send-fill"></i>
-            <span>Publish</span>
-          </a>
-        </li>
-        <li class="rf-nav-item">
-          <a href="{{ url_for('analytics.index') }}"
-             class="rf-nav-link {% if request.blueprint == 'analytics' %}active{% endif %}">
-            <i class="bi bi-bar-chart-fill"></i>
-            <span>Analytics</span>
-          </a>
-        </li>
-        <li class="rf-nav-item">
-          <a href="{{ url_for('channels.index') }}"
-             class="rf-nav-link {% if request.blueprint == 'channels' %}active{% endif %}">
-            <i class="bi bi-broadcast-pin"></i>
-            <span>Channels</span>
-          </a>
-        </li>
-        <li class="rf-nav-item">
-          <a href="{{ url_for('videos.index') }}"
-             class="rf-nav-link {% if request.blueprint == 'videos' %}active{% endif %}">
-            <i class="bi bi-film"></i>
-            <span>Videos</span>
-          </a>
-        </li>
-        <li class="rf-nav-item">
-          <a href="{{ url_for('automation.index') }}"
-             class="rf-nav-link {% if request.blueprint == 'automation' %}active{% endif %}">
-            <i class="bi bi-robot"></i>
-            <span>Automation Rules</span>
-          </a>
-        </li>
-        <li class="rf-nav-item">
-          <a href="{{ url_for('uploads.index') }}"
-             class="rf-nav-link {% if request.blueprint == 'uploads' %}active{% endif %}">
-            <i class="bi bi-cloud-upload-fill"></i>
-            <span>Upload Queue</span>
-          </a>
-        </li>
-        <li class="rf-nav-item">
-          <a href="{{ url_for('uploads.history') }}"
-             class="rf-nav-link {% if request.endpoint == 'uploads.history' %}active{% endif %}">
-            <i class="bi bi-clock-history"></i>
-            <span>Publishing History</span>
-          </a>
-        </li>
+        {% endfor %}
       </ul>
-
-      <div class="rf-nav-divider"></div>
-
-      <ul class="rf-nav-list">
-        <li class="rf-nav-item">
-          <a href="{{ url_for('settings.index') }}"
-             class="rf-nav-link {% if request.blueprint == 'settings' %}active{% endif %}">
-            <i class="bi bi-gear-fill"></i>
-            <span>Settings</span>
-          </a>
-        </li>
-      </ul>
+      {% endfor %}
     </nav>
-
-    <div class="rf-sidebar-footer">
-      <span class="rf-version">v0.2.0</span>
-    </div>
   </aside>
+  <div class="rf-backdrop" id="rfBackdrop"></div>
   <!-- End Sidebar -->
 
   <!-- ---- Main area ---- -->
@@ -120,27 +76,36 @@
     <!-- Topbar -->
     <header class="rf-topbar">
       <div class="rf-topbar-left">
-        <button class="btn btn-link rf-sidebar-toggle" id="sidebarOpen">
+        <button class="btn btn-link rf-sidebar-toggle" id="sidebarOpen" aria-label="Open menu">
           <i class="bi bi-list fs-4"></i>
         </button>
         <span class="rf-breadcrumb">{% block breadcrumb %}Overview{% endblock %}</span>
       </div>
       <div class="rf-topbar-right">
-        <!-- System status -->
-        <span class="rf-status-pill rf-status-ok">
-          <i class="bi bi-circle-fill"></i> System OK
-        </span>
+        {% if request.blueprint != 'publish' %}
+        <a href="{{ url_for('publish.index') }}" class="btn btn-rf-primary btn-sm">
+          <i class="bi bi-plus-lg me-1"></i>New upload
+        </a>
+        {% endif %}
 
         <!-- Notifications bell -->
         <div class="dropdown">
-          <button class="btn btn-link rf-topbar-btn" data-bs-toggle="dropdown" aria-expanded="false">
+          <button class="btn btn-link rf-topbar-btn" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Notifications">
             <i class="bi bi-bell-fill"></i>
             {% if unread_count is defined and unread_count > 0 %}
             <span class="rf-badge">{{ unread_count }}</span>
             {% endif %}
           </button>
           <div class="dropdown-menu dropdown-menu-end rf-notif-menu">
-            <div class="rf-notif-header">Notifications</div>
+            <div class="rf-notif-header">
+              <span>Notifications</span>
+              {% if unread_count %}
+              <form method="POST" action="{{ url_for('channels.notifications_mark_read') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() if csrf_token else '' }}">
+                <button type="submit" class="btn btn-link btn-sm p-0">Mark all read</button>
+              </form>
+              {% endif %}
+            </div>
             {% if notifications is defined and notifications %}
               {% for n in notifications[:5] %}
               <div class="rf-notif-item rf-notif-{{ n.type.value }}">

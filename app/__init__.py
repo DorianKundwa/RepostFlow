@@ -165,14 +165,18 @@ def _register_blueprints(app: Flask) -> None:
 def _register_template_context(app: Flask) -> None:
     """Give every page the notification menu data."""
     from flask_login import current_user
-    from app.models import Notification
+    from app.models import Notification, UploadJob, UploadStatus
 
     @app.context_processor
     def notification_context():
         if not current_user.is_authenticated:
             return {}
         query = Notification.query.filter_by(user_id=current_user.id, is_read=False)
+        open_uploads = UploadJob.query.filter(
+            UploadJob.status.in_([UploadStatus.PENDING, UploadStatus.UPLOADING, UploadStatus.PROCESSING])
+        ).count()
         return {
+            "open_uploads": open_uploads,
             "unread_count": query.count(),
             "notifications": query.order_by(Notification.created_at.desc()).limit(20).all(),
         }

@@ -3,61 +3,74 @@
 {% block breadcrumb %}Overview{% endblock %}
 
 {% block content %}
-<div class="rf-page-header">
-  <h2 class="rf-page-title">
-    <i class="bi bi-grid-1x2-fill me-2 text-rf-red"></i>Overview
-  </h2>
-  <span class="text-muted small">All statistics are live from the database.</span>
-</div>
+<section class="rf-hero mb-3">
+  <div>
+    <h2>Overview</h2>
+    <div class="text-muted">
+      {{ stats.total_channels }} connected channel{{ '' if stats.total_channels == 1 else 's' }}
+      ({{ stats.dest_channels }} to publish to, {{ stats.source_channels }} watched as sources).
+    </div>
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <a href="{{ url_for('publish.index') }}" class="btn btn-rf-primary"><i class="bi bi-send-fill me-2"></i>Publish a video</a>
+    <a href="{{ url_for('analytics.index') }}" class="btn btn-rf-outline"><i class="bi bi-bar-chart me-2"></i>View analytics</a>
+  </div>
+</section>
 
-<!-- ===== Stats cards ===== -->
-<div class="row g-3 mb-4">
+{% if not stats.dest_channels %}
+<a class="rf-alert-row mb-3" href="{{ url_for('channels.index') }}">
+  <i class="bi bi-broadcast-pin text-rf-blue fs-5"></i>
+  <span>Connect a destination channel to start publishing.</span>
+  <i class="bi bi-chevron-right ms-auto text-muted"></i>
+</a>
+{% endif %}
+{% if stats.failed_uploads %}
+<a class="rf-alert-row mb-3" href="{{ url_for('uploads.index', status='failed') }}">
+  <i class="bi bi-exclamation-triangle-fill text-rf-red fs-5"></i>
+  <span>{{ stats.failed_uploads }} upload{{ '' if stats.failed_uploads == 1 else 's' }} failed. Review and retry.</span>
+  <i class="bi bi-chevron-right ms-auto text-muted"></i>
+</a>
+{% endif %}
+
+<div class="row g-3 mb-3">
   {% set cards = [
-    ("Connected Channels", stats.total_channels, "bi-broadcast-pin", "rf-card-blue"),
-    ("Source Channels",    stats.source_channels, "bi-cloud-download-fill", "rf-card-purple"),
-    ("Destination Channels", stats.dest_channels, "bi-cloud-upload-fill",  "rf-card-teal"),
-    ("Videos Detected",   stats.videos_detected,  "bi-film",               "rf-card-orange"),
-    ("Videos Published",  stats.videos_published, "bi-check-circle-fill",  "rf-card-green"),
-    ("Pending Uploads",   stats.pending_uploads,  "bi-hourglass-split",    "rf-card-yellow"),
-    ("Failed Uploads",    stats.failed_uploads,   "bi-exclamation-circle-fill", "rf-card-red"),
+    ("Published", stats.videos_published, "bi-check2-circle", "rf-card-green", url_for('uploads.history')),
+    ("In the queue", stats.pending_uploads, "bi-hourglass-split", "rf-card-yellow", url_for('uploads.index')),
+    ("Videos in library", stats.videos_detected, "bi-film", "rf-card-blue", url_for('videos.index')),
+    ("Connected Channels", stats.total_channels, "bi-broadcast-pin", "rf-card-purple", url_for('channels.index')),
   ] %}
-  {% for label, value, icon, css in cards %}
-  <div class="col-6 col-md-4 col-xl-3">
-    <div class="rf-stat-card {{ css }}">
+  {% for label, value, icon, css, href in cards %}
+  <div class="col-6 col-xl-3">
+    <a class="rf-stat-card {{ css }}" href="{{ href }}">
       <div class="rf-stat-icon"><i class="bi {{ icon }}"></i></div>
-      <div class="rf-stat-body">
+      <div>
         <div class="rf-stat-value">{{ value }}</div>
         <div class="rf-stat-label">{{ label }}</div>
       </div>
-    </div>
+    </a>
   </div>
   {% endfor %}
 </div>
 
-<!-- ===== Two-column lower section ===== -->
 <div class="row g-3">
-
-  <!-- Upload Queue preview -->
-  <div class="col-lg-6">
+  <div class="col-lg-7 d-flex flex-column gap-3">
     <div class="rf-panel">
       <div class="rf-panel-header">
-        <i class="bi bi-cloud-upload-fill me-2 text-rf-red"></i>Upload Queue
-        <a href="{{ url_for('uploads.index') }}" class="rf-panel-link ms-auto">View all</a>
+        Upload Queue
+        <a href="{{ url_for('uploads.index') }}" class="rf-panel-link">View all</a>
       </div>
-      <div class="rf-panel-body">
-        {% if queue_preview %}
-        <table class="table table-sm rf-table">
-          <thead>
-            <tr><th>Video</th><th>Destination</th><th>Status</th><th>Progress</th></tr>
-          </thead>
+      {% if queue_preview %}
+      <div class="table-responsive">
+        <table class="table rf-table align-middle">
+          <thead><tr><th>Video</th><th>Channel</th><th>Status</th><th style="width:120px">Progress</th></tr></thead>
           <tbody>
             {% for job in queue_preview %}
             <tr>
-              <td class="text-truncate" style="max-width:160px">{{ job.upload_title or 'Untitled' }}</td>
-              <td class="text-truncate" style="max-width:120px">{{ job.destination_channel.channel_name if job.destination_channel else '—' }}</td>
-              <td><span class="rf-badge-status rf-status-{{ job.status.value }}">{{ job.status.value }}</span></td>
+              <td class="text-truncate" style="max-width:200px">{{ job.upload_title or 'Untitled' }}</td>
+              <td class="text-truncate" style="max-width:130px">{{ job.destination_channel.channel_name if job.destination_channel else '—' }}</td>
+              <td><span class="rf-badge-status rf-status-{{ job.status.value }}">{{ job.status.value|replace('_', ' ') }}</span></td>
               <td>
-                <div class="progress rf-progress-mini">
+                <div class="progress rf-progress-mini" role="progressbar" aria-valuenow="{{ job.progress_percent }}" aria-valuemin="0" aria-valuemax="100">
                   <div class="progress-bar bg-rf-red" style="width:{{ job.progress_percent }}%"></div>
                 </div>
               </td>
@@ -65,23 +78,90 @@
             {% endfor %}
           </tbody>
         </table>
+      </div>
+      {% else %}
+      <div class="rf-empty-state">
+        <i class="bi bi-inbox fs-2 mb-2"></i>
+        <p class="mb-2">Nothing is waiting to upload.</p>
+        <a href="{{ url_for('publish.index') }}" class="btn btn-sm btn-rf-outline">Publish a video</a>
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="rf-panel">
+      <div class="rf-panel-header">
+        Recent Videos
+        <a href="{{ url_for('videos.index') }}" class="rf-panel-link">Library</a>
+      </div>
+      <div class="rf-panel-body py-2">
+        {% if recent_videos %}
+        <ul class="rf-video-list">
+          {% for v in recent_videos %}
+          <li class="rf-video-item">
+            <div class="rf-video-thumb-placeholder">
+              {% if v.local_thumbnail_path or v.thumbnail_url %}
+              <img src="{{ url_for('videos.thumbnail_preview', video_id=v.id) }}?v={{ v.updated_at.timestamp() if v.updated_at else 0 }}" alt="" />
+              {% else %}
+              <i class="bi bi-play-circle"></i>
+              {% endif %}
+            </div>
+            <div class="rf-video-body">
+              <a class="rf-video-title text-rf-title" href="{{ url_for('videos.detail', video_id=v.id) }}">{{ v.title or v.original_filename or 'Untitled' }}</a>
+              <span class="rf-video-meta">{{ v.detected_at.strftime('%d %b %Y') if v.detected_at else '' }}</span>
+            </div>
+            <span class="rf-badge-status rf-status-{{ v.status.value }}">{{ v.status.value|replace('_', ' ') }}</span>
+          </li>
+          {% endfor %}
+        </ul>
         {% else %}
         <div class="rf-empty-state">
-          <i class="bi bi-inbox fs-2 mb-2"></i>
-          <p>No uploads currently queued.</p>
+          <i class="bi bi-film fs-2 mb-2"></i>
+          <p class="mb-0">No videos in the library yet.</p>
         </div>
         {% endif %}
       </div>
     </div>
   </div>
 
-  <!-- Recent Activity -->
-  <div class="col-lg-6">
+  <div class="col-lg-5 d-flex flex-column gap-3">
     <div class="rf-panel">
       <div class="rf-panel-header">
-        <i class="bi bi-clock-history me-2 text-rf-red"></i>Recent Activity
+        Connected Channels
+        <a href="{{ url_for('channels.index') }}" class="rf-panel-link">Manage</a>
       </div>
-      <div class="rf-panel-body">
+      <div class="rf-panel-body py-2">
+        {% if channels %}
+        <ul class="rf-channel-list">
+          {% for ch in channels %}
+          <li class="rf-channel-item">
+            {% if ch.thumbnail_url %}
+            <img src="{{ ch.thumbnail_url }}" class="rf-channel-avatar" alt="" />
+            {% else %}
+            <div class="rf-channel-avatar rf-avatar-placeholder"><i class="bi bi-person"></i></div>
+            {% endif %}
+            <div class="rf-channel-body">
+              <span class="rf-channel-name">{{ ch.channel_name }}</span>
+            </div>
+            <span class="rf-badge-role rf-role-{{ ch.role.value }}">{{ ch.role.value | capitalize }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <div class="rf-empty-state">
+          <i class="bi bi-broadcast-pin fs-2 mb-2"></i>
+          <p class="mb-2">No channels connected yet.</p>
+          <a href="{{ url_for('channels.index') }}" class="btn btn-sm btn-rf-primary">Add channel</a>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="rf-panel">
+      <div class="rf-panel-header">
+        Recent Activity
+        <a href="{{ url_for('uploads.history') }}" class="rf-panel-link">History</a>
+      </div>
+      <div class="rf-panel-body py-2">
         {% if recent_history %}
         <ul class="rf-activity-list">
           {% for h in recent_history %}
@@ -92,95 +172,24 @@
             <div class="rf-activity-body">
               <span class="rf-activity-title">{{ h.video_title or 'Untitled' }}</span>
               <span class="rf-activity-meta">
-                → {{ h.destination_channel.channel_name if h.destination_channel else '—' }}
-                · {{ h.uploaded_at.strftime('%d %b %H:%M') if h.uploaded_at else '' }}
+                {{ h.destination_channel.channel_name if h.destination_channel else '—' }}
+                · {{ h.uploaded_at.strftime('%d %b %H:%M') if h.uploaded_at else '' }} UTC
               </span>
             </div>
+            {% if h.destination_video_url %}
+            <a href="{{ h.destination_video_url }}" target="_blank" rel="noopener noreferrer" aria-label="Open on YouTube"><i class="bi bi-box-arrow-up-right"></i></a>
+            {% endif %}
           </li>
           {% endfor %}
         </ul>
         {% else %}
         <div class="rf-empty-state">
           <i class="bi bi-clock fs-2 mb-2"></i>
-          <p>No publishing history yet.</p>
+          <p class="mb-0">No publishing history yet.</p>
         </div>
         {% endif %}
       </div>
     </div>
   </div>
-
-  <!-- Connected channels -->
-  <div class="col-lg-6">
-    <div class="rf-panel">
-      <div class="rf-panel-header">
-        <i class="bi bi-broadcast-pin me-2 text-rf-red"></i>Connected Channels
-        <a href="{{ url_for('channels.index') }}" class="rf-panel-link ms-auto">Manage</a>
-      </div>
-      <div class="rf-panel-body">
-        {% if channels %}
-        <ul class="rf-channel-list">
-          {% for ch in channels %}
-          <li class="rf-channel-item">
-            {% if ch.thumbnail_url %}
-            <img src="{{ ch.thumbnail_url }}" class="rf-channel-avatar" alt="{{ ch.channel_name }}" />
-            {% else %}
-            <div class="rf-channel-avatar rf-avatar-placeholder"><i class="bi bi-person-circle"></i></div>
-            {% endif %}
-            <div class="rf-channel-body">
-              <span class="rf-channel-name">{{ ch.channel_name }}</span>
-              <span class="rf-channel-role rf-role-{{ ch.role.value }}">{{ ch.role.value | capitalize }}</span>
-            </div>
-          </li>
-          {% endfor %}
-        </ul>
-        {% else %}
-        <div class="rf-empty-state">
-          <i class="bi bi-broadcast-pin fs-2 mb-2"></i>
-          <p>No channels connected yet.</p>
-          <a href="{{ url_for('channels.index') }}" class="btn btn-sm btn-rf-primary mt-1">
-            <i class="bi bi-plus-circle me-1"></i>Add Channel
-          </a>
-        </div>
-        {% endif %}
-      </div>
-    </div>
-  </div>
-
-  <!-- Recent videos -->
-  <div class="col-lg-6">
-    <div class="rf-panel">
-      <div class="rf-panel-header">
-        <i class="bi bi-film me-2 text-rf-red"></i>Recent Videos
-        <a href="{{ url_for('videos.index') }}" class="rf-panel-link ms-auto">Library</a>
-      </div>
-      <div class="rf-panel-body">
-        {% if recent_videos %}
-        <ul class="rf-video-list">
-          {% for v in recent_videos %}
-          <li class="rf-video-item">
-            <div class="rf-video-thumb-placeholder">
-              {% if v.local_thumbnail_path or v.thumbnail_url %}
-              <img src="{{ url_for('videos.thumbnail_preview', video_id=v.id) }}?v={{ v.updated_at.timestamp() if v.updated_at else 0 }}" alt="thumb" />
-              {% else %}
-              <i class="bi bi-play-circle"></i>
-              {% endif %}
-            </div>
-            <div class="rf-video-body">
-              <span class="rf-video-title">{{ v.title or v.original_filename or 'Untitled' }}</span>
-              <span class="rf-video-meta">{{ v.status.value | capitalize }} · {{ v.detected_at.strftime('%d %b %Y') if v.detected_at else '' }}</span>
-            </div>
-          </li>
-          {% endfor %}
-        </ul>
-        {% else %}
-        <div class="rf-empty-state">
-          <i class="bi bi-film fs-2 mb-2"></i>
-          <p>No videos in the library yet.</p>
-        </div>
-        {% endif %}
-      </div>
-    </div>
-  </div>
-
 </div>
 {% endblock %}

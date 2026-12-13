@@ -26,11 +26,17 @@
   <div class="row g-3">
     <div class="col-lg-7">
       <div class="rf-panel mb-3">
-        <div class="rf-panel-header">1. Video</div>
+        <div class="rf-panel-header"><span class="rf-step">1</span>Video</div>
         <div class="rf-panel-body">
-          <label class="form-label small" for="videoFile">Upload a file</label>
-          <input type="file" class="form-control mb-2" name="video_file" id="videoFile" accept=".mp4,.mov,.mkv,.avi,.webm">
-          <label class="form-label small" for="videoId">or choose from the library</label>
+          <label class="rf-drop" id="dropZone">
+            <i class="bi bi-cloud-arrow-up"></i>
+            <div class="fw-semibold mt-1" id="dropTitle">Drop a video here, or click to choose</div>
+            <div class="text-muted small" id="dropHint">MP4, MOV, MKV, AVI or WebM</div>
+            <input type="file" name="video_file" id="videoFile" accept=".mp4,.mov,.mkv,.avi,.webm">
+          </label>
+          <video class="rf-preview d-none" id="preview" controls muted playsinline></video>
+          <div class="small mt-2 text-center" id="fileInfo" aria-live="polite"></div>
+          <label class="form-label small mt-3" for="videoId">Or choose from your library</label>
           <select class="form-select" name="video_id" id="videoId">
             <option value="">—</option>
             {% for v in videos %}
@@ -50,13 +56,12 @@
             </div>
             {% endfor %}
             <div class="text-muted small">A Short must be vertical or square and no longer than {{ shorts_max // 60 }} minutes.</div>
-            <div class="small mt-1" id="fileInfo"></div>
           </div>
         </div>
       </div>
 
       <div class="rf-panel mb-3">
-        <div class="rf-panel-header">2. Details</div>
+        <div class="rf-panel-header"><span class="rf-step">2</span>Details</div>
         <div class="rf-panel-body">
           <label class="form-label small" for="title">Title</label>
           <input type="text" class="form-control mb-1" name="title" id="title" maxlength="100" value="{{ form.get('title', '') }}">
@@ -89,29 +94,32 @@
 
     <div class="col-lg-5">
       <div class="rf-panel mb-3">
-        <div class="rf-panel-header">3. Channels</div>
+        <div class="rf-panel-header"><span class="rf-step">3</span>Channels</div>
         <div class="rf-panel-body">
           {% for c in channels %}
-          <div class="border-bottom pb-2 mb-2">
-            <div class="d-flex align-items-center justify-content-between">
-              <div class="form-check">
-                <input class="form-check-input channel-check" type="checkbox" name="channel_ids" value="{{ c.id }}" id="ch{{ c.id }}"
-                       {% if c.id in picked %}checked{% endif %}>
-                <label class="form-check-label" for="ch{{ c.id }}">{{ c.channel_name }}</label>
-              </div>
-              <button type="button" class="btn btn-link btn-sm p-0 text-muted" data-bs-toggle="collapse" data-bs-target="#own{{ c.id }}">
-                Custom text
-              </button>
-            </div>
-            <div class="text-muted small">{{ used_today[c.id] }}/{{ daily_limit }} uploads in the last 24 hours</div>
-            <div class="collapse {% if form.get('title_' ~ c.id) or form.get('description_' ~ c.id) or form.get('tags_' ~ c.id) %}show{% endif %}" id="own{{ c.id }}">
-              <input type="text" class="form-control form-control-sm mt-2" name="title_{{ c.id }}" maxlength="100"
-                     placeholder="Title for this channel" value="{{ form.get('title_' ~ c.id, '') }}">
-              <textarea class="form-control form-control-sm mt-1" name="description_{{ c.id }}" rows="2" maxlength="5000"
-                        placeholder="Description for this channel">{{ form.get('description_' ~ c.id, '') }}</textarea>
-              <input type="text" class="form-control form-control-sm mt-1" name="tags_{{ c.id }}"
-                     placeholder="Tags for this channel" value="{{ form.get('tags_' ~ c.id, '') }}">
-            </div>
+          <div class="rf-pick">
+            <input class="form-check-input channel-check" type="checkbox" name="channel_ids" value="{{ c.id }}" id="ch{{ c.id }}"
+                   {% if c.id in picked %}checked{% endif %}>
+            {% if c.thumbnail_url %}
+            <img src="{{ c.thumbnail_url }}" class="rf-channel-avatar" alt="">
+            {% else %}
+            <span class="rf-channel-avatar rf-avatar-placeholder"><i class="bi bi-person"></i></span>
+            {% endif %}
+            <label for="ch{{ c.id }}" class="m-0">
+              <span class="d-block fw-semibold text-truncate">{{ c.channel_name }}</span>
+              <span class="d-block text-muted small">{{ used_today[c.id] }}/{{ daily_limit }} uploads in 24 hours</span>
+            </label>
+            <button type="button" class="btn btn-sm btn-rf-outline" data-bs-toggle="collapse" data-bs-target="#own{{ c.id }}" aria-controls="own{{ c.id }}">
+              <i class="bi bi-pencil"></i><span class="visually-hidden">Custom text for {{ c.channel_name }}</span>
+            </button>
+          </div>
+          <div class="collapse mb-2 {% if form.get('title_' ~ c.id) or form.get('description_' ~ c.id) or form.get('tags_' ~ c.id) %}show{% endif %}" id="own{{ c.id }}">
+            <input type="text" class="form-control form-control-sm" name="title_{{ c.id }}" maxlength="100"
+                   placeholder="Title for {{ c.channel_name }}" value="{{ form.get('title_' ~ c.id, '') }}">
+            <textarea class="form-control form-control-sm mt-1" name="description_{{ c.id }}" rows="2" maxlength="5000"
+                      placeholder="Description for this channel">{{ form.get('description_' ~ c.id, '') }}</textarea>
+            <input type="text" class="form-control form-control-sm mt-1" name="tags_{{ c.id }}"
+                   placeholder="Tags for this channel" value="{{ form.get('tags_' ~ c.id, '') }}">
           </div>
           {% endfor %}
           <button type="button" class="btn btn-sm btn-rf-outline" id="allChannels">Select all</button>
@@ -119,7 +127,7 @@
       </div>
 
       <div class="rf-panel mb-3">
-        <div class="rf-panel-header">4. Timing</div>
+        <div class="rf-panel-header"><span class="rf-step">4</span>Timing</div>
         <div class="rf-panel-body">
           <label class="form-label small" for="releaseAt">Schedule release (optional, your local time)</label>
           <input type="datetime-local" class="form-control mb-1" name="release_at" id="releaseAt" value="{{ form.get('release_at', '') }}">
@@ -135,7 +143,7 @@
       </div>
 
       <div class="rf-panel mb-3">
-        <div class="rf-panel-header">5. Required declarations</div>
+        <div class="rf-panel-header"><span class="rf-step">5</span>Required declarations</div>
         <div class="rf-panel-body small">
           <label class="form-label" for="kids">Is this made for kids?</label>
           <select class="form-select form-select-sm mb-2" name="made_for_kids" id="kids" required>
@@ -165,10 +173,14 @@
         </div>
       </div>
 
-      <button type="submit" class="btn btn-rf-primary w-100" id="publishButton">
-        <i class="bi bi-send-fill me-1"></i>Publish
-      </button>
     </div>
+  </div>
+
+  <div class="rf-publish-bar">
+    <span class="text-muted small" id="summary" aria-live="polite">Choose a video and at least one channel.</span>
+    <button type="submit" class="btn btn-rf-primary px-4" id="publishButton">
+      <i class="bi bi-send-fill me-2"></i>Publish
+    </button>
   </div>
 </form>
 {% endif %}
@@ -183,6 +195,12 @@
   const sameBox = document.getElementById('sameContentBox');
   const title = document.getElementById('title');
   const info = document.getElementById('fileInfo');
+  const file = document.getElementById('videoFile');
+  const library = document.getElementById('videoId');
+  const zone = document.getElementById('dropZone');
+  const preview = document.getElementById('preview');
+  const privacy = document.getElementById('privacy');
+  const releaseAt = document.getElementById('releaseAt');
 
   document.getElementById('tzOffset').value = new Date().getTimezoneOffset();
 
@@ -190,37 +208,83 @@
     const count = form.querySelectorAll('.channel-check:checked').length;
     sameBox.classList.toggle('d-none', count < 2);
     document.getElementById('titleCount').textContent = title.value.length;
+
+    const video = file.files[0] ? file.files[0].name
+      : library.value ? library.options[library.selectedIndex].text.replace(/ \(.*\)$/, '').trim() : '';
+    document.getElementById('summary').textContent = video && count
+      ? video + ' → ' + count + ' channel' + (count > 1 ? 's' : '') + ' · ' +
+        (releaseAt.value ? 'scheduled' : privacy.options[privacy.selectedIndex].text.toLowerCase())
+      : 'Choose a video and at least one channel.';
   }
+
+  function show(source) {
+    if (preview.src.startsWith('blob:')) URL.revokeObjectURL(preview.src);
+    preview.classList.toggle('d-none', !source);
+    if (source) preview.src = source + '#t=0.1'; else preview.removeAttribute('src');  // #t shows a first frame
+  }
+
+  preview.addEventListener('loadedmetadata', () => {
+    const isShort = preview.videoWidth <= preview.videoHeight && preview.duration <= {{ shorts_max }};
+    info.textContent = preview.videoWidth + '×' + preview.videoHeight + ', ' + Math.round(preview.duration) + 's: ' +
+      (isShort ? 'qualifies as a Short.' : 'will be a regular video.');
+  });
+  preview.addEventListener('error', () => {
+    info.textContent = 'This format cannot be previewed here. It will still upload.';
+  });
+
+  function fileChosen() {
+    const chosen = file.files[0];
+    info.textContent = '';
+    if (!chosen) { show(null); refresh(); return; }
+    library.value = '';
+    if (!title.value) title.value = chosen.name.replace(/\.[^.]+$/, '').replace(/_/g, ' ').slice(0, 100);
+    document.getElementById('dropTitle').textContent = chosen.name;
+    document.getElementById('dropHint').textContent = (chosen.size / 1048576).toFixed(1) + ' MB · click to change';
+    show(URL.createObjectURL(chosen));
+    refresh();
+  }
+
+  function libraryChosen() {
+    info.textContent = '';
+    if (library.value) {
+      file.value = '';
+      document.getElementById('dropTitle').textContent = 'Drop a video here, or click to choose';
+      document.getElementById('dropHint').textContent = 'MP4, MOV, MKV, AVI or WebM';
+    }
+    show(library.value ? '{{ url_for('videos.index') }}' + library.value + '/preview-stream' : null);
+    refresh();
+  }
+
+  file.addEventListener('change', fileChosen);
+  library.addEventListener('change', libraryChosen);
+  ['dragenter', 'dragover'].forEach(type => zone.addEventListener(type, event => {
+    event.preventDefault();
+    zone.classList.add('over');
+  }));
+  ['dragleave', 'drop'].forEach(type => zone.addEventListener(type, event => {
+    event.preventDefault();
+    zone.classList.remove('over');
+  }));
+  zone.addEventListener('drop', event => {
+    if (!event.dataTransfer.files.length) return;
+    file.files = event.dataTransfer.files;
+    fileChosen();
+  });
+
+  [...checks, title, privacy, releaseAt].forEach(el => el.addEventListener('input', refresh));
   checks.forEach(c => c.addEventListener('change', refresh));
-  title.addEventListener('input', refresh);
   document.getElementById('allChannels').addEventListener('click', () => {
     checks.forEach(c => c.checked = true);
     refresh();
   });
 
-  document.getElementById('videoFile').addEventListener('change', function () {
-    const file = this.files[0];
-    info.textContent = '';
-    if (!file) return;
-    if (!title.value) title.value = file.name.replace(/\.[^.]+$/, '').replace(/_/g, ' ').slice(0, 100);
-    refresh();
-    const probe = document.createElement('video');
-    probe.preload = 'metadata';
-    probe.onloadedmetadata = () => {
-      const isShort = probe.videoWidth <= probe.videoHeight && probe.duration <= {{ shorts_max }};
-      info.textContent = probe.videoWidth + '×' + probe.videoHeight + ', ' + Math.round(probe.duration) + 's: ' +
-        (isShort ? 'qualifies as a Short.' : 'will be a regular video.');
-      URL.revokeObjectURL(probe.src);
-    };
-    probe.src = URL.createObjectURL(file);
-  });
-
   form.addEventListener('submit', () => {
     const button = document.getElementById('publishButton');
     button.disabled = true;
-    button.textContent = 'Sending…';
+    button.textContent = file.files.length ? 'Uploading file…' : 'Sending…';
   });
-  refresh();
+
+  if (library.value) libraryChosen(); else refresh();
 })();
 </script>
 {% endblock %}
