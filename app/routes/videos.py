@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import os
+import uuid
 from pathlib import Path
 from werkzeug.utils import secure_filename
 
@@ -38,7 +39,7 @@ from app.extensions import db
 from app.models import (
     ChannelRole,
     ConnectedAccount,
-    Notification,
+    IgnoredFile,
     PrivacyStatus,
     PublishingHistory,
     SourceType,
@@ -63,17 +64,18 @@ logger = logging.getLogger(__name__)
 videos_bp = Blueprint("videos", __name__)
 
 
-def _get_base_ctx():
-    """Retrieve common context variables required by base.html."""
-    unread = Notification.query.filter_by(user_id=current_user.id, is_read=False).count()
-    notifs = (
-        Notification.query
-        .filter_by(user_id=current_user.id, is_read=False)
-        .order_by(Notification.created_at.desc())
-        .limit(20)
-        .all()
-    )
-    return {"unread_count": unread, "notifications": notifs}
+def save_uploaded_video(uploaded_file) -> str:
+    """Store a browser upload under a unique name (never overwrites another video)."""
+    original = Path(uploaded_file.filename)
+    stem = secure_filename(original.stem)[:80] or "video"
+    suffix = original.suffix.lower()
+    dest_dir = Path(current_app.config["VIDEOS_DIR"])
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    target = dest_dir / f"{stem}{suffix}"
+    if target.exists():
+        target = dest_dir / f"{stem}_{uuid.uuid4().hex[:8]}{suffix}"
+    uploaded_file.save(str(target))
+    return str(target)
 
 
 @videos_bp.route("/")
@@ -97,7 +99,6 @@ def index():
     stats = get_video_stats()
     channels = YouTubeChannel.query.filter_by(is_active=True).all()
     total_pages = max(1, (total + per_page - 1) // per_page)
-    ctx = _get_base_ctx()
 
     return render_template(
         "videos.html",
@@ -110,7 +111,6 @@ def index():
         search=search,
         status_filter=status_filter,
         source_filter=source_filter,
-        **ctx,
     )
 
 
@@ -124,7 +124,6 @@ def detail(video_id: int):
 
     tags_list = parse_tags_to_list(video.tags)
     tags_string = ", ".join(tags_list)
-    ctx = _get_base_ctx()
 
     # Query destination channels and publishing history to show duplicate status
     dest_channels = (
@@ -194,7 +193,6 @@ def detail(video_id: int):
         tags_string=tags_string,
         publishing_statuses=publishing_statuses,
         thumb_info=thumb_info,
-        **ctx,
     )
 
 
@@ -371,13 +369,7 @@ def match_file(video_id: int):
     target_path = None
 
     if uploaded_file and uploaded_file.filename:
-        safe_name = secure_filename(uploaded_file.filename)
-        dest_dir = Path(current_app.config["VIDEOS_DIR"])
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        unique_name = f"matched_{video_id}_{safe_name}"
-        save_target = dest_dir / unique_name
-        uploaded_file.save(str(save_target))
-        target_path = str(save_target)
+        target_path = save_uploaded_video(uploaded_file)
     elif file_path:
         target_path = file_path
     else:
@@ -472,11 +464,7 @@ def import_file():
     target_path = None
 
     if uploaded_file and uploaded_file.filename:
-        safe_name = secure_filename(uploaded_file.filename)
-        dest_dir = Path(current_app.config["VIDEOS_DIR"])
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        target_path = str(dest_dir / safe_name)
-        uploaded_file.save(target_path)
+        target_path = save_uploaded_video(uploaded_file)
     elif local_path:
         target_path = local_path
     else:
@@ -489,6 +477,13 @@ def import_file():
         title=title if title else None,
         user_id_for_notification=current_user.id,
     )
+
+    if local_path and video:
+        # An explicit import overrides an earlier "removed from library".
+        IgnoredFile.query.filter_by(path=video.local_file_path).delete()
+        db.session.commit()
+    if not video and uploaded_file and uploaded_file.filename:
+        Path(target_path).unlink(missing_ok=True)
 
     if video:
         flash(f"Video '{video.title}' successfully imported and inspected!", "success")

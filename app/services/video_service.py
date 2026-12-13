@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,8 +33,10 @@ from app.models import (
     YouTubeChannel,
     WatchedFolder,
     NotificationType,
+    IgnoredFile,
+    UploadStatus,
 )
-from app.services.media_service import validate_video_file
+from app.services.media_service import file_fingerprint, validate_video_file
 from app.services.thumbnail_service import (
     generate_video_thumbnail,
     process_uploaded_thumbnail,
@@ -41,6 +44,9 @@ from app.services.thumbnail_service import (
 from app.services.notification_service import create_notification
 
 logger = logging.getLogger(__name__)
+
+# The folder watcher and the periodic sweep can see the same file at once.
+_ingest_lock = threading.Lock()
 
 
 def parse_tags_to_json(tags_input: Any) -> Optional[str]:
@@ -70,7 +76,13 @@ def parse_tags_to_list(tags_json: Optional[str]) -> List[str]:
         return [p.strip() for p in tags_json.split(",") if p.strip()]
 
 
-def add_video_from_local_file(
+def add_video_from_local_file(*args, **kwargs) -> Tuple[Optional[Video], Optional[str]]:
+    """Register a local video file once, even when called from several threads."""
+    with _ingest_lock:
+        return _add_video_from_local_file(*args, **kwargs)
+
+
+def _add_video_from_local_file(
     file_path: str,
     source_type: SourceType = SourceType.LOCAL_FOLDER,
     watched_folder_id: Optional[int] = None,
@@ -134,6 +146,7 @@ def add_video_from_local_file(
         local_thumbnail_path=thumb_path,
         status=VideoStatus.READY,
         detected_at=datetime.now(timezone.utc),
+        content_hash=file_fingerprint(resolved_path),
     )
 
     try:
@@ -178,6 +191,7 @@ def attach_local_media_to_video(
 
     resolved_path = str(Path(file_path).resolve())
     video.local_file_path = resolved_path
+    video.content_hash = file_fingerprint(resolved_path)
     video.original_filename = Path(file_path).name
     video.file_size_bytes = meta["file_size_bytes"]
     video.duration_seconds = meta["duration_seconds"]
@@ -299,26 +313,30 @@ def delete_video(video_id: int, remove_local_file: bool = False) -> Tuple[bool, 
     if not video:
         return False, "Video not found."
 
-    # Remove thumbnail if present
-    if video.local_thumbnail_path and os.path.isfile(video.local_thumbnail_path):
-        try:
-            os.remove(video.local_thumbnail_path)
-        except OSError:
-            pass
+    if any(job.status == UploadStatus.UPLOADING for job in video.upload_jobs):
+        return False, "This video is uploading. Pause or wait for the upload first."
 
-    if remove_local_file and video.local_file_path and os.path.isfile(video.local_file_path):
-        try:
-            os.remove(video.local_file_path)
-        except OSError as exc:
-            logger.warning("Could not delete local file %s: %s", video.local_file_path, exc)
+    thumbnail, media = video.local_thumbnail_path, video.local_file_path
+
+    # A file left in a watched folder would otherwise be imported again.
+    if media and not remove_local_file and video.watched_folder_id:
+        if not IgnoredFile.query.filter_by(path=media).first():
+            db.session.add(IgnoredFile(path=media))
 
     try:
         db.session.delete(video)
         db.session.commit()
-        return True, None
     except Exception as exc:
         db.session.rollback()
         return False, str(exc)
+
+    for path in [thumbnail] + ([media] if remove_local_file else []):
+        if path and os.path.isfile(path):
+            try:
+                os.remove(path)
+            except OSError as exc:
+                logger.warning("Could not delete file %s: %s", path, exc)
+    return True, None
 
 
 def get_video_stats() -> Dict[str, int]:

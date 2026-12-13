@@ -10,6 +10,7 @@ Features:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -43,6 +44,24 @@ def _parse_fps(fps_str: str) -> Optional[float]:
             return round(num_f / den_f, 2) if den_f != 0 else None
         return round(float(fps_str), 2)
     except (ValueError, ZeroDivisionError):
+        return None
+
+
+def file_fingerprint(file_path: Optional[str]) -> Optional[str]:
+    """Fast content hash: file size plus the first and last 4 MB."""
+    if not file_path or not os.path.isfile(file_path):
+        return None
+    chunk = 4 * 1024 * 1024
+    try:
+        size = os.path.getsize(file_path)
+        digest = hashlib.sha256(str(size).encode())
+        with open(file_path, "rb") as handle:
+            digest.update(handle.read(chunk))
+            if size > chunk:
+                handle.seek(max(chunk, size - chunk))
+                digest.update(handle.read(chunk))
+        return digest.hexdigest()
+    except OSError:
         return None
 
 
@@ -117,6 +136,17 @@ def inspect_media(file_path: str) -> Tuple[Optional[Dict[str, Any]], Optional[st
         width = int(width)
     if height is not None:
         height = int(height)
+
+    # Phones store vertical video as landscape plus a rotation flag.
+    rotation = (video_stream.get("tags") or {}).get("rotate")
+    for side_data in video_stream.get("side_data_list") or []:
+        rotation = side_data.get("rotation", rotation)
+    try:
+        quarter_turn = abs(int(float(rotation))) % 180 == 90
+    except (TypeError, ValueError):
+        quarter_turn = False
+    if quarter_turn:
+        width, height = height, width
 
     # Frame rate
     fps = _parse_fps(video_stream.get("avg_frame_rate") or video_stream.get("r_frame_rate"))

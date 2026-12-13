@@ -28,10 +28,12 @@ from app.models import (
     UploadStatus,
     Video,
     VideoStatus,
+    WatchedFolder,
     YouTubeChannel,
 )
+from app.services.metadata_rules import short_problem
 from app.services.notification_service import create_notification
-from app.services.upload_service import check_duplicate_upload, is_duplicate_prevention_enabled
+from app.services.upload_service import check_duplicate_upload, get_max_retries, is_duplicate_prevention_enabled
 from app.services.video_service import parse_tags_to_json, parse_tags_to_list
 
 logger = logging.getLogger(__name__)
@@ -81,6 +83,22 @@ def create_or_update_rule(
 
     tags_json = parse_tags_to_json(extra_tags) if extra_tags else None
 
+    def owned_channel(channel_pk):
+        channel = db.session.get(YouTubeChannel, channel_pk)
+        if channel and channel.connected_account and channel.connected_account.user_id == user_id:
+            return channel
+        return None
+
+    destinations = [c for c in (owned_channel(i) for i in set(destination_channel_ids)) if c and c.is_active]
+    if not destinations:
+        return None, "None of the selected destination channels is available."
+    if source_type == SourceType.YOUTUBE and not owned_channel(source_channel_id):
+        return None, "The source channel is not available."
+    if source_type == SourceType.LOCAL_FOLDER:
+        folder = db.session.get(WatchedFolder, source_folder_id)
+        if folder and folder.user_id != user_id:
+            return None, "The source folder is not available."
+
     try:
         if rule_id:
             rule = AutomationRule.query.filter_by(id=rule_id, user_id=user_id).first()
@@ -128,13 +146,8 @@ def create_or_update_rule(
             db.session.add(rule)
             db.session.flush()
 
-        # Insert destinations
-        for dest_id in set(destination_channel_ids):
-            # Verify channel exists
-            dest_channel = db.session.get(YouTubeChannel, dest_id)
-            if dest_channel and dest_channel.is_active:
-                ad = AutomationDestination(rule_id=rule.id, channel_id=dest_id)
-                db.session.add(ad)
+        for dest_channel in destinations:
+            db.session.add(AutomationDestination(rule_id=rule.id, channel_id=dest_channel.id))
 
         db.session.commit()
         logger.info("Saved automation rule %s: '%s' with %d destinations", rule.id, rule.name, len(destination_channel_ids))
@@ -172,6 +185,10 @@ def delete_rule(rule_id: int, user_id: int) -> Tuple[bool, Optional[str]]:
     except Exception as exc:
         db.session.rollback()
         return False, str(exc)
+
+
+def _is_short(video: Video) -> bool:
+    return short_problem(video.width, video.height, video.duration_seconds) is None
 
 
 def build_snapshot_metadata(
@@ -223,7 +240,7 @@ def build_snapshot_metadata(
     }
 
 
-def evaluate_rules_for_video(video: Video) -> List[UploadJob]:
+def evaluate_rules_for_video(video: Video, only_rule: Optional[AutomationRule] = None) -> List[UploadJob]:
     """
     Find matching active automation rules for a newly detected or updated video,
     and generate UploadJob entries for all configured destination channels.
@@ -243,7 +260,7 @@ def evaluate_rules_for_video(video: Video) -> List[UploadJob]:
     else:
         return []
 
-    rules = query.all()
+    rules = [only_rule] if only_rule else query.all()
     if not rules:
         return []
 
@@ -298,6 +315,7 @@ def evaluate_rules_for_video(video: Video) -> List[UploadJob]:
                     existing_job.upload_description = meta_snapshot["description"]
                     existing_job.upload_tags = meta_snapshot["tags"]
                     existing_job.upload_thumbnail_path = meta_snapshot["thumbnail_path"]
+                    existing_job.metadata_locked = True
                     created_jobs.append(existing_job)
                 continue
 
@@ -319,6 +337,9 @@ def evaluate_rules_for_video(video: Video) -> List[UploadJob]:
                 upload_privacy=meta_snapshot["privacy"],
                 upload_thumbnail_path=meta_snapshot["thumbnail_path"],
                 created_at=datetime.now(timezone.utc),
+                metadata_locked=True,
+                max_retries=get_max_retries(),
+                is_short=_is_short(video),
             )
             db.session.add(job)
             created_jobs.append(job)
@@ -362,7 +383,7 @@ def apply_rule_to_existing_videos(rule_id: int, user_id: int) -> Tuple[int, Opti
     total_queued = 0
 
     for v in videos:
-        jobs = evaluate_rules_for_video(v)
+        jobs = evaluate_rules_for_video(v, only_rule=rule)
         total_queued += len(jobs)
 
     return total_queued, None

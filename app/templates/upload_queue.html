@@ -273,7 +273,7 @@
                 </form>
                 {% endif %}
 
-                {% if j.status.value == 'uploading' %}
+                {% if j.status.value in ['uploading', 'pending'] %}
                 <form action="{{ url_for('uploads.pause_job_endpoint', job_id=j.id) }}" method="POST" class="d-inline">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() if csrf_token else '' }}">
                   <button type="submit" class="btn btn-outline-secondary btn-sm" title="Pause">
@@ -310,7 +310,7 @@
           </tr>
           {% if j.error_message %}
           <tr class="table-dark text-danger small">
-            <td colspan="9" class="py-1 px-4">
+            <td colspan="10" class="py-1 px-4">
               <i class="bi bi-exclamation-circle me-1"></i><strong>Error:</strong> {{ j.error_message }}
             </td>
           </tr>
@@ -414,7 +414,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
   const pollInterval = setInterval(async () => {
     try {
-      const response = await fetch("{{ url_for('uploads.api_status') }}");
+      const response = await fetch("{{ url_for('uploads.api_status') }}?ids=" +
+        Array.from(document.querySelectorAll('tr[data-job-id]'), r => r.dataset.jobId).join(','));
       if (!response.ok) return;
       const data = await response.json();
       if (!data.active_jobs || data.active_jobs.length === 0) {

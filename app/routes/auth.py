@@ -30,7 +30,10 @@ def login():
         if user and user.password_hash and check_password_hash(user.password_hash, password):
             login_user(user)
             flash("Welcome back!", "success")
-            next_page = request.args.get("next")
+            next_page = request.args.get("next", "")
+            # Only paths on this site, never another host.
+            if not next_page.startswith("/") or next_page.startswith("//") or "\\" in next_page:
+                next_page = None
             return redirect(next_page or url_for("dashboard.index"))
         flash("Invalid username or password.", "danger")
 

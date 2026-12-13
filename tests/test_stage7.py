@@ -40,6 +40,7 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -119,7 +120,8 @@ def auth_client(client, user_id):
 @pytest.fixture()
 def dummy_video_file(tmp_path):
     video_file = tmp_path / "test_video_upload.mp4"
-    video_file.write_bytes(b"dummy mp4 video binary content for resumable testing")
+    # Unique bytes: identical files count as the same video for duplicate detection.
+    video_file.write_bytes(b"dummy mp4 video binary content " + uuid.uuid4().bytes)
     return str(video_file)
 
 

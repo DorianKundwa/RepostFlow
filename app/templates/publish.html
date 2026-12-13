@@ -1,0 +1,226 @@
+{% extends "base.html" %}
+{% block title %}Publish · RepostFlow{% endblock %}
+{% block breadcrumb %}Publish{% endblock %}
+
+{% block content %}
+<div class="rf-page-header">
+  <div>
+    <h2 class="rf-page-title"><i class="bi bi-send-fill me-2 text-rf-red"></i>Publish to your channels</h2>
+    <span class="text-muted small">One video or Short, to one channel or many.</span>
+  </div>
+</div>
+
+{% for error in errors %}
+<div class="alert alert-danger small py-2">{{ error }}</div>
+{% endfor %}
+
+{% if not channels %}
+<div class="rf-panel"><div class="rf-panel-body">
+  No destination channels yet. <a href="{{ url_for('channels.index') }}">Connect a channel</a> first.
+</div></div>
+{% else %}
+<form method="POST" action="{{ url_for('publish.index') }}" enctype="multipart/form-data" id="publishForm">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() if csrf_token else '' }}">
+  <input type="hidden" name="tz_offset" id="tzOffset" value="0">
+
+  <div class="row g-3">
+    <div class="col-lg-7">
+      <div class="rf-panel mb-3">
+        <div class="rf-panel-header">1. Video</div>
+        <div class="rf-panel-body">
+          <label class="form-label small" for="videoFile">Upload a file</label>
+          <input type="file" class="form-control mb-2" name="video_file" id="videoFile" accept=".mp4,.mov,.mkv,.avi,.webm">
+          <label class="form-label small" for="videoId">or choose from the library</label>
+          <select class="form-select" name="video_id" id="videoId">
+            <option value="">—</option>
+            {% for v in videos %}
+            <option value="{{ v.id }}" {% if selected_video == v.id %}selected{% endif %}>
+              {{ v.title[:70] }} ({{ v.width or '?' }}×{{ v.height or '?' }}, {{ (v.duration_seconds or 0)|int }}s{% if shorts[v.id] %}, Short{% endif %})
+            </option>
+            {% endfor %}
+          </select>
+
+          <div class="mt-3">
+            <span class="form-label small d-block">Format</span>
+            {% for value, label in [('auto', 'Automatic'), ('video', 'Video'), ('short', 'Short')] %}
+            <div class="form-check form-check-inline">
+              <input class="form-check-input" type="radio" name="format" id="format_{{ value }}" value="{{ value }}"
+                     {% if form.get('format', 'auto') == value %}checked{% endif %}>
+              <label class="form-check-label small" for="format_{{ value }}">{{ label }}</label>
+            </div>
+            {% endfor %}
+            <div class="text-muted small">A Short must be vertical or square and no longer than {{ shorts_max // 60 }} minutes.</div>
+            <div class="small mt-1" id="fileInfo"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="rf-panel mb-3">
+        <div class="rf-panel-header">2. Details</div>
+        <div class="rf-panel-body">
+          <label class="form-label small" for="title">Title</label>
+          <input type="text" class="form-control mb-1" name="title" id="title" maxlength="100" value="{{ form.get('title', '') }}">
+          <div class="text-muted small text-end mb-2"><span id="titleCount">0</span>/100</div>
+          <label class="form-label small" for="description">Description</label>
+          <textarea class="form-control mb-2" name="description" id="description" rows="5" maxlength="5000">{{ form.get('description', '') }}</textarea>
+          <label class="form-label small" for="tags">Tags (comma separated)</label>
+          <input type="text" class="form-control mb-2" name="tags" id="tags" value="{{ form.get('tags', '') }}">
+          <div class="row g-2">
+            <div class="col-md-6">
+              <label class="form-label small" for="category">Category</label>
+              <select class="form-select" name="category_id" id="category">
+                {% for value, label in categories %}
+                <option value="{{ value }}" {% if form.get('category_id', '22') == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small" for="privacy">Visibility</label>
+              <select class="form-select" name="privacy" id="privacy">
+                {% for value in ['private', 'unlisted', 'public'] %}
+                <option value="{{ value }}" {% if form.get('privacy', 'private') == value %}selected{% endif %}>{{ value|capitalize }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-5">
+      <div class="rf-panel mb-3">
+        <div class="rf-panel-header">3. Channels</div>
+        <div class="rf-panel-body">
+          {% for c in channels %}
+          <div class="border-bottom pb-2 mb-2">
+            <div class="d-flex align-items-center justify-content-between">
+              <div class="form-check">
+                <input class="form-check-input channel-check" type="checkbox" name="channel_ids" value="{{ c.id }}" id="ch{{ c.id }}"
+                       {% if c.id in picked %}checked{% endif %}>
+                <label class="form-check-label" for="ch{{ c.id }}">{{ c.channel_name }}</label>
+              </div>
+              <button type="button" class="btn btn-link btn-sm p-0 text-muted" data-bs-toggle="collapse" data-bs-target="#own{{ c.id }}">
+                Custom text
+              </button>
+            </div>
+            <div class="text-muted small">{{ used_today[c.id] }}/{{ daily_limit }} uploads in the last 24 hours</div>
+            <div class="collapse {% if form.get('title_' ~ c.id) or form.get('description_' ~ c.id) or form.get('tags_' ~ c.id) %}show{% endif %}" id="own{{ c.id }}">
+              <input type="text" class="form-control form-control-sm mt-2" name="title_{{ c.id }}" maxlength="100"
+                     placeholder="Title for this channel" value="{{ form.get('title_' ~ c.id, '') }}">
+              <textarea class="form-control form-control-sm mt-1" name="description_{{ c.id }}" rows="2" maxlength="5000"
+                        placeholder="Description for this channel">{{ form.get('description_' ~ c.id, '') }}</textarea>
+              <input type="text" class="form-control form-control-sm mt-1" name="tags_{{ c.id }}"
+                     placeholder="Tags for this channel" value="{{ form.get('tags_' ~ c.id, '') }}">
+            </div>
+          </div>
+          {% endfor %}
+          <button type="button" class="btn btn-sm btn-rf-outline" id="allChannels">Select all</button>
+        </div>
+      </div>
+
+      <div class="rf-panel mb-3">
+        <div class="rf-panel-header">4. Timing</div>
+        <div class="rf-panel-body">
+          <label class="form-label small" for="releaseAt">Schedule release (optional, your local time)</label>
+          <input type="datetime-local" class="form-control mb-1" name="release_at" id="releaseAt" value="{{ form.get('release_at', '') }}">
+          <div class="text-muted small mb-2">A scheduled video uploads now as private and YouTube makes it public at that time.</div>
+          <label class="form-label small" for="gap">Space channels apart</label>
+          <select class="form-select" name="gap_minutes" id="gap">
+            {% for value, label in [(0, 'All at once'), (60, '1 hour'), (180, '3 hours'), (360, '6 hours'), (1440, '1 day')] %}
+            <option value="{{ value }}" {% if form.get('gap_minutes', '60')|string == value|string %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <div class="text-muted small">Delayed uploads need RepostFlow to be running at that time.</div>
+        </div>
+      </div>
+
+      <div class="rf-panel mb-3">
+        <div class="rf-panel-header">5. Required declarations</div>
+        <div class="rf-panel-body small">
+          <label class="form-label" for="kids">Is this made for kids?</label>
+          <select class="form-select form-select-sm mb-2" name="made_for_kids" id="kids" required>
+            <option value="">Choose…</option>
+            <option value="no" {% if form.get('made_for_kids') == 'no' %}selected{% endif %}>No, not made for kids</option>
+            <option value="yes" {% if form.get('made_for_kids') == 'yes' %}selected{% endif %}>Yes, made for kids</option>
+          </select>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="synthetic_media" id="synthetic" value="1" {% if form.get('synthetic_media') %}checked{% endif %}>
+            <label class="form-check-label" for="synthetic">Contains realistic AI-generated or altered content</label>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="notify_subscribers" id="notify" value="1"
+                   {% if not form or form.get('notify_subscribers') %}checked{% endif %}>
+            <label class="form-check-label" for="notify">Notify subscribers</label>
+          </div>
+          <div class="form-check d-none" id="sameContentBox">
+            <input class="form-check-input" type="checkbox" name="accept_same_content" id="sameContent" value="1" {% if form.get('accept_same_content') %}checked{% endif %}>
+            <label class="form-check-label" for="sameContent">
+              I have the rights to this video and accept that posting it on several channels can be treated as repetitive content, which can limit reach or monetisation.
+            </label>
+          </div>
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="allow_duplicate" id="dup" value="1" {% if form.get('allow_duplicate') %}checked{% endif %}>
+            <label class="form-check-label" for="dup">Upload even if a channel already has this video</label>
+          </div>
+        </div>
+      </div>
+
+      <button type="submit" class="btn btn-rf-primary w-100" id="publishButton">
+        <i class="bi bi-send-fill me-1"></i>Publish
+      </button>
+    </div>
+  </div>
+</form>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const form = document.getElementById('publishForm');
+  if (!form) return;
+  const checks = form.querySelectorAll('.channel-check');
+  const sameBox = document.getElementById('sameContentBox');
+  const title = document.getElementById('title');
+  const info = document.getElementById('fileInfo');
+
+  document.getElementById('tzOffset').value = new Date().getTimezoneOffset();
+
+  function refresh() {
+    const count = form.querySelectorAll('.channel-check:checked').length;
+    sameBox.classList.toggle('d-none', count < 2);
+    document.getElementById('titleCount').textContent = title.value.length;
+  }
+  checks.forEach(c => c.addEventListener('change', refresh));
+  title.addEventListener('input', refresh);
+  document.getElementById('allChannels').addEventListener('click', () => {
+    checks.forEach(c => c.checked = true);
+    refresh();
+  });
+
+  document.getElementById('videoFile').addEventListener('change', function () {
+    const file = this.files[0];
+    info.textContent = '';
+    if (!file) return;
+    if (!title.value) title.value = file.name.replace(/\.[^.]+$/, '').replace(/_/g, ' ').slice(0, 100);
+    refresh();
+    const probe = document.createElement('video');
+    probe.preload = 'metadata';
+    probe.onloadedmetadata = () => {
+      const isShort = probe.videoWidth <= probe.videoHeight && probe.duration <= {{ shorts_max }};
+      info.textContent = probe.videoWidth + '×' + probe.videoHeight + ', ' + Math.round(probe.duration) + 's: ' +
+        (isShort ? 'qualifies as a Short.' : 'will be a regular video.');
+      URL.revokeObjectURL(probe.src);
+    };
+    probe.src = URL.createObjectURL(file);
+  });
+
+  form.addEventListener('submit', () => {
+    const button = document.getElementById('publishButton');
+    button.disabled = true;
+    button.textContent = 'Sending…';
+  });
+  refresh();
+})();
+</script>
+{% endblock %}

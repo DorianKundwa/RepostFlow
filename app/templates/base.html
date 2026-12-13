@@ -45,6 +45,20 @@
           </a>
         </li>
         <li class="rf-nav-item">
+          <a href="{{ url_for('publish.index') }}"
+             class="rf-nav-link {% if request.blueprint == 'publish' %}active{% endif %}">
+            <i class="bi bi-send-fill"></i>
+            <span>Publish</span>
+          </a>
+        </li>
+        <li class="rf-nav-item">
+          <a href="{{ url_for('analytics.index') }}"
+             class="rf-nav-link {% if request.blueprint == 'analytics' %}active{% endif %}">
+            <i class="bi bi-bar-chart-fill"></i>
+            <span>Analytics</span>
+          </a>
+        </li>
+        <li class="rf-nav-item">
           <a href="{{ url_for('channels.index') }}"
              class="rf-nav-link {% if request.blueprint == 'channels' %}active{% endif %}">
             <i class="bi bi-broadcast-pin"></i>
@@ -95,7 +109,7 @@
     </nav>
 
     <div class="rf-sidebar-footer">
-      <span class="rf-version">v0.1.0 · Stage 1</span>
+      <span class="rf-version">v0.2.0</span>
     </div>
   </aside>
   <!-- End Sidebar -->

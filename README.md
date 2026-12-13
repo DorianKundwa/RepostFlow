@@ -151,19 +151,21 @@ Copy the output and paste it as the value of `TOKEN_ENCRYPTION_KEY` in your `.en
 
 ## Google Cloud Configuration
 
-> **Important:** YouTube Data API v3 has a default quota of 10,000 units per day. Each video upload costs approximately 1,600 units. Google also requires OAuth apps in production to go through a verification process. During development, add your Google account as a test user.
+> **Important:** By default a Google Cloud project allows about 100 video uploads a day (their own quota bucket) and 10,000 units a day for everything else. Your project's real limits are on its Quotas page. Google also requires OAuth apps in production to go through a verification process. During development, add your Google account as a test user.
 
 ### Step-by-step
 
 1. Go to [Google Cloud Console](https://console.cloud.google.com/).
 2. Create a new project named **RepostFlow** (or any name you choose).
 3. In the left menu, go to **APIs & Services → Library**.
-4. Search for **YouTube Data API v3** and click **Enable**.
+4. Search for **YouTube Data API v3** and click **Enable**. Do the same for **YouTube Analytics API**.
 5. Go to **APIs & Services → OAuth consent screen**.
    - Select **External** user type.
    - Fill in the application name, support email, and developer contact.
    - Add the scope `https://www.googleapis.com/auth/youtube.upload`.
    - Add the scope `https://www.googleapis.com/auth/youtube.readonly`.
+   - Add the scope `https://www.googleapis.com/auth/youtube.force-ssl`.
+   - Add the scope `https://www.googleapis.com/auth/yt-analytics.readonly`.
    - Under **Test users**, add your Google account email address.
 6. Go to **APIs & Services → Credentials**.
 7. Click **Create Credentials → OAuth 2.0 Client IDs**.
@@ -289,6 +291,38 @@ RepostFlow will periodically check the channel's uploads playlist for new videos
 
 ---
 
+## Publishing to several channels
+
+Open **Publish** in the sidebar.
+
+1. Upload a file or pick one from the library.
+2. Write the title, description and tags. **Custom text** under a channel overrides them for that channel.
+3. Tick one or more destination channels.
+4. Optionally schedule the release, and choose how far apart the channels should be.
+5. Answer the made-for-kids question and the other declarations, then press **Publish**.
+
+The next page shows progress and the link for every channel. All links are also in **Publishing History**, with a CSV export.
+
+### Shorts
+
+YouTube decides what is a Short from the file itself: vertical or square, and no longer than 3 minutes. RepostFlow checks this, and gives Shorts a `youtube.com/shorts/...` link. No custom thumbnail is sent for Shorts.
+
+### Analytics
+
+**Analytics** shows subscribers, views and the recent videos of each channel, with problems YouTube reports (rejected, blocked in countries, age restricted). Daily views, watch time and subscriber changes need the YouTube Analytics API enabled and each channel reconnected once.
+
+### Reduced reach ("shadow bans")
+
+No tool can guarantee reach, and YouTube offers no API that reports a shadow ban. RepostFlow lowers avoidable risk: it uses the official API, blocks accidental re-uploads, limits uploads per channel per day, can space channels apart, and sends the made-for-kids and synthetic-content declarations. The largest remaining risk is posting identical videos on several channels, and posting content that is not yours.
+
+---
+
+## Running in production
+
+Run **one** application process (with several threads). A lock file makes sure only one process runs the scheduler and folder watcher. Set `TRUST_PROXY=1` behind Nginx.
+
+---
+
 ## Troubleshooting
 
 ### Application does not start
@@ -313,7 +347,7 @@ RepostFlow will periodically check the channel's uploads playlist for new videos
 
 ### YouTube quota errors
 
-- The YouTube Data API has a 10,000 unit daily quota.
+- Uploads and other API calls have separate daily limits. When one is used up, queued uploads wait until it resets (midnight Pacific time).
 - Monitor your usage in [Google Cloud Console → APIs & Services → Quotas](https://console.cloud.google.com/).
 - Reduce the monitoring interval if needed.
 

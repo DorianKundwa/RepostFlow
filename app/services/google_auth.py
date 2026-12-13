@@ -75,6 +75,8 @@ def encrypt_credentials(creds_dict: dict) -> str:
     fernet = _get_fernet()
     if fernet:
         return fernet.encrypt(payload).decode()
+    if current_app.config.get("TOKEN_ENCRYPTION_KEY"):
+        raise ValueError("TOKEN_ENCRYPTION_KEY is invalid; refusing to store tokens unencrypted.")
     # No encryption key — store as plain JSON (dev only, warning already logged)
     return payload.decode()
 
@@ -88,7 +90,7 @@ def decrypt_credentials(stored: str) -> Optional[dict]:
         return None
     fernet = _get_fernet()
     try:
-        if fernet:
+        if fernet and not stored.startswith("{"):  # "{" = stored before a key was set
             payload = fernet.decrypt(stored.encode())
         else:
             payload = stored.encode()
@@ -124,6 +126,12 @@ def _build_flow(state: Optional[str] = None) -> Flow:
         state=state,
     )
     return flow
+
+
+def allow_local_http(redirect_uri: str) -> None:
+    """Permit plain HTTP for OAuth only when the callback is on this machine."""
+    if redirect_uri.startswith(("http://localhost", "http://127.0.0.1")):
+        os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
 
 
 def build_authorisation_url() -> Tuple[str, str]:
@@ -168,10 +176,22 @@ def exchange_code_for_credentials(
 
     # Disable HTTPS requirement for localhost development.
     # In production this must be removed and HTTPS enforced.
-    os.environ.setdefault("OAUTHLIB_INSECURE_TRANSPORT", "1")
+    allow_local_http(current_app.config["OAUTH_REDIRECT_URI"])
+    # Google lets people untick scopes; accept the reply and check what was granted.
+    os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
 
     flow.fetch_token(authorization_response=authorisation_response_url)
     return flow.credentials
+
+
+def granted_scopes(creds) -> list:
+    """Scopes the user actually approved, falling back to those requested."""
+    granted = getattr(creds, "granted_scopes", None)
+    if isinstance(granted, str):
+        granted = granted.split()
+    if not isinstance(granted, (list, tuple)) or not granted:
+        granted = creds.scopes or []
+    return list(granted)
 
 
 def credentials_to_dict(creds: Credentials) -> dict:
@@ -182,7 +202,7 @@ def credentials_to_dict(creds: Credentials) -> dict:
         "token_uri": creds.token_uri,
         "client_id": creds.client_id,
         "client_secret": creds.client_secret,
-        "scopes": list(creds.scopes) if creds.scopes else [],
+        "scopes": granted_scopes(creds),
         "expiry": creds.expiry.isoformat() if creds.expiry else None,
     }
 

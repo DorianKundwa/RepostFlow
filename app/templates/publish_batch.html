@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}Publish status · RepostFlow{% endblock %}
+{% block breadcrumb %}Publish status{% endblock %}
+
+{% block content %}
+<div class="rf-page-header">
+  <div>
+    <h2 class="rf-page-title"><i class="bi bi-link-45deg me-2 text-rf-red"></i>{{ jobs[0].upload_title }}</h2>
+    <span class="text-muted small">{{ jobs|length }} channel{{ 's' if jobs|length > 1 }}. This page updates itself.</span>
+  </div>
+  <div class="rf-page-actions">
+    <button type="button" class="btn btn-rf-outline btn-sm" id="copyAll"><i class="bi bi-clipboard me-1"></i>Copy all links</button>
+    <a class="btn btn-rf-primary btn-sm" href="{{ url_for('publish.index') }}">Publish another</a>
+  </div>
+</div>
+
+<div class="rf-panel">
+  <div class="rf-panel-body p-0">
+    <div class="table-responsive">
+      <table class="table rf-table mb-0 align-middle">
+        <thead><tr><th>Channel</th><th>Status</th><th>Progress</th><th>Link</th></tr></thead>
+        <tbody>
+          {% for j in jobs %}
+          <tr data-job="{{ j.id }}" data-status="{{ j.status.value }}">
+            <td>
+              <div class="fw-semibold">{{ j.destination_channel.channel_name }}</div>
+              <div class="text-muted small">
+                {{ 'Short' if j.is_short else 'Video' }} · {{ j.upload_privacy.value }}
+                {% if j.publish_at %}· releases <span class="local-time" data-utc="{{ j.publish_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}"></span>{% endif %}
+                {% if j.status.value == 'pending' and j.not_before %}· starts <span class="local-time" data-utc="{{ j.not_before.strftime('%Y-%m-%dT%H:%M:%SZ') }}"></span>{% endif %}
+              </div>
+              <div class="text-warning small job-message">{{ j.error_message or '' }}</div>
+            </td>
+            <td><span class="rf-badge-status rf-status-{{ j.status.value }} job-status">{{ j.status.value|replace('_', ' ') }}</span></td>
+            <td class="job-progress">{{ j.progress_percent }}%</td>
+            <td>
+              {% if j.destination_video_url %}
+              <div class="d-flex align-items-center gap-2 flex-wrap">
+                <a href="{{ j.destination_video_url }}" class="video-link small" target="_blank" rel="noopener noreferrer">{{ j.destination_video_url }}</a>
+                <button type="button" class="btn btn-sm btn-rf-outline py-0 copy-link" data-link="{{ j.destination_video_url }}">Copy</button>
+                <a class="btn btn-sm btn-rf-outline py-0" target="_blank" rel="noopener noreferrer"
+                   href="https://studio.youtube.com/video/{{ j.destination_video_id }}/edit">Studio</a>
+              </div>
+              {% else %}<span class="text-muted small">Not ready</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  document.querySelectorAll('.local-time').forEach(el => el.textContent = new Date(el.dataset.utc).toLocaleString());
+
+  function copy(text, button) {
+    navigator.clipboard.writeText(text).then(() => {
+      const label = button.innerHTML;
+      button.textContent = 'Copied';
+      setTimeout(() => button.innerHTML = label, 1500);
+    });
+  }
+  document.querySelectorAll('.copy-link').forEach(b => b.addEventListener('click', () => copy(b.dataset.link, b)));
+  document.getElementById('copyAll').addEventListener('click', function () {
+    copy(Array.from(document.querySelectorAll('.video-link'), a => a.href).join('\n'), this);
+  });
+
+  const open = () => Array.from(document.querySelectorAll('tr[data-job]'))
+    .filter(r => ['pending', 'uploading', 'processing'].includes(r.dataset.status));
+  if (!open().length) return;
+  const ids = open().map(r => r.dataset.job).join(',');
+
+  const timer = setInterval(async () => {
+    const response = await fetch("{{ url_for('uploads.api_status') }}?ids=" + ids);
+    if (!response.ok) return;
+    const data = await response.json();
+    let finished = false;
+    data.active_jobs.forEach(job => {
+      const row = document.querySelector('tr[data-job="' + job.id + '"]');
+      if (!row) return;
+      row.querySelector('.job-progress').textContent = job.progress_percent + '%';
+      row.querySelector('.job-status').textContent = job.status.replace('_', ' ');
+      row.querySelector('.job-message').textContent = job.error_message || '';
+      if (row.dataset.status !== job.status && ['completed', 'failed'].includes(job.status)) finished = true;
+      row.dataset.status = job.status;
+    });
+    if (finished) { clearInterval(timer); location.reload(); }
+  }, 4000);
+})();
+</script>
+{% endblock %}

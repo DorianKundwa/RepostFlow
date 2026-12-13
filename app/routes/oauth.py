@@ -26,7 +26,6 @@ Google developer notes:
 from __future__ import annotations
 
 import logging
-import os
 from datetime import datetime, timezone
 
 from flask import (
@@ -43,6 +42,7 @@ from flask_login import current_user, login_required
 from app.extensions import db
 from app.models import ConnectedAccount, NotificationType
 from app.services.google_auth import (
+    allow_local_http,
     build_authorisation_url,
     credentials_to_dict,
     decrypt_credentials,
@@ -93,8 +93,7 @@ def start():
         flash(f"Could not start Google authorisation: {exc}", "danger")
         return redirect(url_for("channels.index"))
 
-    # Allow HTTP on localhost (dev only)
-    os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
+    allow_local_http(current_app.config["OAUTH_REDIRECT_URI"])
 
     session[_OAUTH_STATE_KEY] = state
     session[_OAUTH_ROLE_KEY] = role
@@ -205,6 +204,10 @@ def callback():
         logger.error("Failed to save ConnectedAccount: %s", exc)
         flash("Database error while saving account. Please try again.", "danger")
         return redirect(url_for("channels.index"))
+
+    scopes = creds_dict.get("scopes", [])
+    if "https://www.googleapis.com/auth/youtube.upload" not in scopes:
+        flash("Upload permission was not granted. Reconnect and tick every box to publish videos.", "danger")
 
     # --- Discover YouTube channels ---
     try:

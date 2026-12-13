@@ -24,8 +24,6 @@ from app.extensions import db
 from app.models import (
     ApplicationSetting,
     ChannelRole,
-    UploadJob,
-    UploadStatus,
     WatchedFolder,
     YouTubeChannel,
 )
@@ -259,51 +257,11 @@ class SchedulerService:
             return
 
         with app.app_context():
-            # Check maximum concurrent uploads allowed
-            max_concurrent = self._get_setting_int("max_concurrent_uploads", 2)
+            from app.services.upload_service import dispatch_pending_jobs
 
-            active_count = UploadJob.query.filter(
-                UploadJob.status.in_([UploadStatus.UPLOADING, UploadStatus.PROCESSING])
-            ).count()
-
-            available_slots = max(0, max_concurrent - active_count)
-            if available_slots <= 0:
-                logger.debug("Upload queue: maximum concurrent uploads reached (%d active).", active_count)
-                return
-
-            from app.services.upload_service import _active_job_ids, execute_upload_job
-
-            # Fetch next pending jobs, excluding any currently executing in an active thread
-            pending_jobs = (
-                UploadJob.query.filter(UploadJob.status == UploadStatus.PENDING)
-                .order_by(UploadJob.created_at.asc())
-                .limit(available_slots * 2)
-                .all()
-            )
-
-            jobs_to_start = []
-            for j in pending_jobs:
-                if j.id not in _active_job_ids:
-                    jobs_to_start.append(j)
-                    if len(jobs_to_start) >= available_slots:
-                        break
-
-            if not jobs_to_start:
-                return
-
-            logger.info(
-                "Upload queue worker found %d pending job(s) for %d available slot(s).",
-                len(jobs_to_start),
-                available_slots,
-            )
-
-            for job in jobs_to_start:
-                job_id = job.id
-                def _worker(jid=job_id):
-                    with app.app_context():
-                        execute_upload_job(jid, app)
-
-                threading.Thread(target=_worker, daemon=True, name=f"UploadWorker-{job_id}").start()
+            started = dispatch_pending_jobs(app, self._get_setting_int("max_concurrent_uploads", 2))
+            if started:
+                logger.info("Upload queue worker started %d job(s).", started)
 
     def _run_folder_sweep(self) -> None:
         """Scheduled task: maintenance scan of active watched folders."""

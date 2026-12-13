@@ -84,7 +84,7 @@
                     </form>
 
                     <!-- Delete -->
-                    <form method="POST" action="{{ url_for('settings.delete_folder', folder_id=f.id) }}" onsubmit="return confirm('Remove watched folder \'{{ f.label }}\'?')">
+                    <form method="POST" action="{{ url_for('settings.delete_folder', folder_id=f.id) }}" data-confirm="Remove watched folder {{ f.label }}?">
                       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
                       <button type="submit" class="btn btn-outline-danger" title="Remove watch">
                         <i class="bi bi-trash"></i>
@@ -145,6 +145,12 @@
               <label class="form-label">Upload Retry Limit</label>
               <input type="number" name="max_upload_retries" class="form-control" min="0" max="10" value="{{ settings.get('max_upload_retries').value if settings.get('max_upload_retries') else '3' }}" />
             </div>
+          </div>
+
+          <div class="mb-3">
+            <label class="form-label">Daily upload limit per channel</label>
+            <input type="number" name="max_daily_uploads_per_channel" class="form-control" min="1" max="100" value="{{ settings.get('max_daily_uploads_per_channel').value if settings.get('max_daily_uploads_per_channel') else '10' }}" />
+            <div class="form-text text-muted small">Applies to the Publish page. Fewer, spaced uploads look less like bulk posting.</div>
           </div>
 
           <div class="mb-3">

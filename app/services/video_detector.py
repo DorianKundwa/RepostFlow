@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -24,7 +23,9 @@ from app.models import (
     ChannelRole,
     NotificationType,
     PrivacyStatus,
+    PublishingHistory,
     SourceType,
+    UploadJob,
     Video,
     VideoStatus,
     WatchedFolder,
@@ -45,8 +46,18 @@ logger = logging.getLogger(__name__)
 
 
 def _sanitize_for_matching(text: str) -> str:
-    """Normalize string for fuzzy filename matching (lowercase, alphanumeric only)."""
-    return re.sub(r"[^a-zA-Z0-9]", "", text or "").lower()
+    """Normalize for filename matching: lowercase letters and digits of any language."""
+    return "".join(ch for ch in (text or "").casefold() if ch.isalnum())
+
+
+def _names_match(norm_title: str, norm_stem: str) -> bool:
+    """Same name, or one contains most of the other (e.g. a '_final' suffix)."""
+    if not norm_title or not norm_stem:
+        return False
+    if norm_title == norm_stem:
+        return True
+    short, long_ = sorted((norm_title, norm_stem), key=len)
+    return len(short) >= 8 and short in long_ and len(short) / len(long_) >= 0.6
 
 
 def find_matching_local_file(
@@ -56,36 +67,36 @@ def find_matching_local_file(
     allowed_extensions: Optional[set] = None,
 ) -> Optional[str]:
     """
-    Search watched folders and local storage for a master video file
-    matching a YouTube video (by filename, title, or video ID).
+    Search watched folders for the master file of a YouTube video. A file named
+    with the video ID wins; otherwise the file name must match the title.
 
     Returns:
         Absolute local file path if a valid match is found, else None.
     """
     allowed_exts = allowed_extensions or {".mp4", ".mov", ".mkv", ".avi", ".webm"}
     norm_title = _sanitize_for_matching(title)
-    norm_id = _sanitize_for_matching(youtube_video_id)
 
-    folders = WatchedFolder.query.filter_by(user_id=user_id, is_active=True).all()
-    search_dirs = [Path(f.path) for f in folders if Path(f.path).is_dir()]
-
-    for folder_dir in search_dirs:
+    candidates = []
+    for folder in WatchedFolder.query.filter_by(user_id=user_id, is_active=True).all():
+        root = Path(folder.path)
         try:
-            for item in folder_dir.glob("*"):
-                if not item.is_file() or item.suffix.lower() not in allowed_exts:
-                    continue
+            if not root.is_dir():
+                continue
+            for item in root.glob("**/*" if folder.recursive else "*"):
+                if item.is_file() and item.suffix.lower() in allowed_exts:
+                    candidates.append(item)
+        except OSError as exc:
+            logger.warning("Error searching folder %s for matches: %s", root, exc)
 
-                stem = item.stem
-                norm_stem = _sanitize_for_matching(stem)
-
-                # Match against video ID or title
-                if (norm_id and norm_id in norm_stem) or (norm_title and (norm_title in norm_stem or norm_stem in norm_title)):
-                    is_valid, _, _ = validate_video_file(str(item), allowed_extensions=allowed_exts)
-                    if is_valid:
-                        return str(item.resolve())
-        except Exception as exc:
-            logger.warning("Error searching folder %s for matches: %s", folder_dir, exc)
-
+    by_id = [f for f in candidates if youtube_video_id and youtube_video_id in f.stem]
+    by_exact = [f for f in candidates if norm_title and _sanitize_for_matching(f.stem) == norm_title]
+    by_partial = [f for f in candidates if _names_match(norm_title, _sanitize_for_matching(f.stem))]
+    # An ambiguous partial match is left for the user to choose.
+    for group in (by_id, by_exact[:1], by_partial if len(by_partial) == 1 else []):
+        for item in group:
+            is_valid, _, _ = validate_video_file(str(item), allowed_extensions=allowed_exts)
+            if is_valid:
+                return str(item.resolve())
     return None
 
 
@@ -156,7 +167,12 @@ def check_source_channel_for_new_videos(
             break
         # Also check if already in database (idempotency check)
         existing = Video.query.filter_by(youtube_video_id=v_id).first()
-        if not existing:
+        # Never treat our own reposts as new source videos (A -> B -> A loops).
+        ours = (
+            PublishingHistory.query.filter_by(destination_video_id=v_id).first()
+            or UploadJob.query.filter_by(destination_video_id=v_id).first()
+        )
+        if not existing and not ours:
             new_items.append(item)
 
     if not new_items:

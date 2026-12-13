@@ -9,6 +9,9 @@
     <span class="text-muted small">Immutable historical record of completed distributions and permanently failed upload attempts.</span>
   </div>
   <div class="rf-page-actions">
+    <a href="{{ url_for('uploads.history_csv') }}" class="btn btn-rf-outline btn-sm">
+      <i class="bi bi-download me-1"></i>Export links (CSV)
+    </a>
     <a href="{{ url_for('uploads.index') }}" class="btn btn-rf-outline btn-sm">
       <i class="bi bi-cloud-upload-fill me-1"></i>Active Queue
     </a>
@@ -115,7 +118,7 @@
                 <span class="badge bg-secondary-subtle text-light">
                   <i class="bi bi-box-arrow-in-right me-1"></i>{{ r.source_channel.channel_name }}
                 </span>
-              {% elif r.video and r.video.source_type and r.video.source_type.value == 'folder' %}
+              {% elif r.video and r.video.source_type and r.video.source_type.value == 'local_folder' %}
                 <span class="badge bg-info-subtle text-info">
                   <i class="bi bi-folder2 me-1"></i>Local Folder
                 </span>
@@ -165,6 +168,7 @@
                  class="btn btn-outline-danger btn-sm py-0 px-2" title="Open YouTube Video">
                 <i class="bi bi-play-btn me-1"></i>{{ r.destination_video_id or 'Watch' }}
               </a>
+              <button type="button" class="btn btn-sm btn-rf-outline py-0 px-2 copy-link" data-link="{{ r.destination_video_url }}">Copy link</button>
               {% elif r.error_message %}
               <span class="text-danger small text-truncate d-inline-block" style="max-width: 200px;" title="{{ r.error_message }}">
                 {{ r.error_message }}
@@ -196,4 +200,15 @@
     {% endif %}
   </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.querySelectorAll('.copy-link').forEach(button => button.addEventListener('click', () => {
+  navigator.clipboard.writeText(button.dataset.link).then(() => {
+    button.textContent = 'Copied';
+    setTimeout(() => button.textContent = 'Copy link', 1500);
+  });
+}));
+</script>
 {% endblock %}

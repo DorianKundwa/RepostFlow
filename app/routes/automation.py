@@ -30,7 +30,6 @@ from app.models import (
     AutomationRule,
     ChannelRole,
     ConnectedAccount,
-    Notification,
     PrivacyStatus,
     SourceType,
     WatchedFolder,
@@ -48,17 +47,10 @@ logger = logging.getLogger(__name__)
 automation_bp = Blueprint("automation", __name__)
 
 
-def _get_base_ctx():
-    """Retrieve common context variables required by base.html."""
-    unread = Notification.query.filter_by(user_id=current_user.id, is_read=False).count()
-    notifs = (
-        Notification.query
-        .filter_by(user_id=current_user.id, is_read=False)
-        .order_by(Notification.created_at.desc())
-        .limit(20)
-        .all()
-    )
-    return {"unread_count": unread, "notifications": notifs}
+def _prevent_duplicates_from_form() -> bool:
+    """The form sends a hidden 0 plus the checkbox; omitted entirely means on."""
+    values = request.form.getlist("prevent_duplicates")
+    return not values or any(v in ("1", "true", "on") for v in values)
 
 
 @automation_bp.route("/")
@@ -98,15 +90,12 @@ def index():
         .all()
     )
 
-    ctx = _get_base_ctx()
-
     return render_template(
         "automation.html",
         rules=rules,
         source_channels=source_channels,
         dest_channels=dest_channels,
         watched_folders=watched_folders,
-        **ctx,
     )
 
 
@@ -129,7 +118,7 @@ def create():
     copy_description = request.form.get("copy_description") == "1"
     copy_tags = request.form.get("copy_tags") == "1"
     copy_thumbnail = request.form.get("copy_thumbnail") == "1"
-    prevent_duplicates = request.form.get("prevent_duplicates", "1") in ("1", "true", "on")
+    prevent_duplicates = _prevent_duplicates_from_form()
 
     privacy_str = request.form.get("default_privacy", "private").strip().lower()
     try:
@@ -228,7 +217,7 @@ def edit(rule_id: int):
     copy_description = request.form.get("copy_description") == "1"
     copy_tags = request.form.get("copy_tags") == "1"
     copy_thumbnail = request.form.get("copy_thumbnail") == "1"
-    prevent_duplicates = request.form.get("prevent_duplicates", "1") in ("1", "true", "on")
+    prevent_duplicates = _prevent_duplicates_from_form()
 
     rule = AutomationRule.query.filter_by(id=rule_id, user_id=current_user.id).first()
     if not rule:

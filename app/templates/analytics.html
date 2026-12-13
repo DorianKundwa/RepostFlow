@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block title %}Analytics · RepostFlow{% endblock %}
+{% block breadcrumb %}Analytics{% endblock %}
+
+{% macro number(value) %}{{ '{:,}'.format(value) if value is not none else '—' }}{% endmacro %}
+
+{% block head %}
+<style>
+  .rf-chart { display:flex; align-items:flex-end; gap:2px; height:160px; border-bottom:1px solid var(--rf-border); }
+  .rf-chart-col { flex:1; height:100%; display:flex; align-items:flex-end; }
+  .rf-chart-col:hover { background:rgba(255,255,255,.05); }
+  .rf-chart-bar { width:100%; max-width:24px; margin:0 auto; background:#3987e5; border-radius:4px 4px 0 0; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="rf-page-header">
+  <div>
+    <h2 class="rf-page-title"><i class="bi bi-bar-chart-fill me-2 text-rf-red"></i>Analytics</h2>
+    <span class="text-muted small">Numbers come from YouTube and are saved until you refresh.</span>
+  </div>
+  {% if rows %}
+  <form method="POST" action="{{ url_for('analytics.refresh') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() if csrf_token else '' }}">
+    <button type="submit" class="btn btn-rf-outline btn-sm"><i class="bi bi-arrow-repeat me-1"></i>Refresh all channels</button>
+  </form>
+  {% endif %}
+</div>
+
+{% if not rows %}
+<div class="rf-panel"><div class="rf-panel-body">
+  <a href="{{ url_for('channels.index') }}">Connect a channel</a> to see its analytics.
+</div></div>
+{% else %}
+
+<div class="rf-panel mb-4">
+  <div class="rf-panel-header">All channels</div>
+  <div class="rf-panel-body p-0"><div class="table-responsive">
+    <table class="table rf-table mb-0">
+      <thead><tr><th>Channel</th><th class="text-end">Subscribers</th><th class="text-end">Total views</th><th class="text-end">Videos</th><th>Updated</th></tr></thead>
+      <tbody>
+        {% for c, d in rows %}
+        <tr>
+          <td><a href="{{ url_for('analytics.index', channel=c.id) }}" class="{{ 'fw-bold' if channel and c.id == channel.id else '' }}">{{ c.channel_name }}</a></td>
+          <td class="text-end">{{ number(d.subscribers if d else none) }}</td>
+          <td class="text-end">{{ number(d.views if d else none) }}</td>
+          <td class="text-end">{{ number(d.video_count if d else none) }}</td>
+          <td class="small text-muted">{{ d.fetched_at.strftime('%d %b %H:%M UTC') if d else 'Never' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div></div>
+</div>
+
+<div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+  <h5 class="mb-0">{{ channel.channel_name }}</h5>
+  <form method="POST" action="{{ url_for('analytics.refresh') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() if csrf_token else '' }}">
+    <input type="hidden" name="channel" value="{{ channel.id }}">
+    <button type="submit" class="btn btn-rf-primary btn-sm">Refresh this channel</button>
+  </form>
+</div>
+
+{% if needs_scope %}
+<div class="alert alert-warning small">
+  Daily views and watch time need one more permission.
+  <a href="{{ url_for('oauth.start') }}">Reconnect this channel's Google account</a> and allow it.
+</div>
+{% endif %}
+
+{% if not data %}
+<div class="rf-panel"><div class="rf-panel-body">No data yet. Press “Refresh this channel”.</div></div>
+{% else %}
+
+{% if data.daily %}
+<div class="row g-3 mb-3">
+  {% for label, value in [
+      ('Views, last 28 days', data.daily|sum(attribute='views')),
+      ('Watch time (hours)', (data.daily|sum(attribute='estimatedMinutesWatched') / 60)|round|int),
+      ('Net subscribers', data.daily|sum(attribute='subscribersGained') - data.daily|sum(attribute='subscribersLost'))] %}
+  <div class="col-md-4"><div class="rf-stat-card p-3">
+    <div class="rf-stat-label">{{ label }}</div>
+    <div class="rf-stat-value">{{ number(value) }}</div>
+  </div></div>
+  {% endfor %}
+</div>
+<div class="rf-panel mb-3">
+  <div class="rf-panel-header">Daily views</div>
+  <div class="rf-panel-body">
+    <div class="small text-muted">Peak: {{ number(peak) }}</div>
+    <div class="rf-chart" role="img" aria-label="Daily views for the last 28 days">
+      {% for d in data.daily %}
+      <div class="rf-chart-col" title="{{ d.day }}: {{ number(d.views) }} views">
+        <div class="rf-chart-bar" style="height: {{ (100 * d.views / peak)|round(1) if peak else 0 }}%"></div>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="d-flex justify-content-between small text-muted mt-1">
+      <span>{{ data.daily[0].day }}</span><span>{{ data.daily[-1].day }}</span>
+    </div>
+    <details class="small mt-2">
+      <summary>Show as table</summary>
+      <table class="table rf-table table-sm mt-2">
+        <thead><tr><th>Day</th><th class="text-end">Views</th><th class="text-end">Minutes watched</th></tr></thead>
+        <tbody>
+          {% for d in data.daily|reverse %}
+          <tr><td>{{ d.day }}</td><td class="text-end">{{ number(d.views) }}</td><td class="text-end">{{ number(d.estimatedMinutesWatched) }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </details>
+  </div>
+</div>
+{% elif data.daily_error and not needs_scope %}
+<div class="alert alert-secondary small">{{ data.daily_error }}</div>
+{% endif %}
+
+<div class="rf-panel">
+  <div class="rf-panel-header">Recent videos · typical views {{ number(data.typical_views) }}</div>
+  <div class="rf-panel-body p-0"><div class="table-responsive">
+    <table class="table rf-table mb-0 align-middle">
+      <thead><tr><th>Video</th><th>Published</th><th>Visibility</th><th class="text-end">Views</th><th class="text-end">Likes</th><th class="text-end">Comments</th><th>Health</th></tr></thead>
+      <tbody>
+        {% for v in data.videos %}
+        <tr>
+          <td>
+            <a href="https://youtu.be/{{ v.id }}" target="_blank" rel="noopener noreferrer">{{ v.title }}</a>
+            {% if v.is_short %}<span class="badge bg-secondary ms-1">Short</span>{% endif %}
+          </td>
+          <td class="small text-muted">{{ v.published }}</td>
+          <td class="small">{{ v.privacy }}</td>
+          <td class="text-end">{{ number(v.views) }}</td>
+          <td class="text-end">{{ number(v.likes) }}</td>
+          <td class="text-end">{{ number(v.comments) }}</td>
+          <td class="small">
+            {% for flag in v.flags %}
+              <div class="text-warning"><i class="bi bi-exclamation-triangle me-1"></i>{{ flag }}</div>
+            {% else %}
+              <span class="text-muted">No problem reported</span>
+            {% endfor %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="text-muted">This channel has no uploads.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div></div>
+</div>
+<div class="text-muted small mt-2">
+  YouTube has no API that reports reduced reach. Check YouTube Studio for copyright claims, strikes and monetisation status.
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -17,7 +17,7 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
@@ -28,6 +28,7 @@ from app.models import (
     Video,
     SourceType,
     NotificationType,
+    IgnoredFile,
 )
 from app.services.video_service import add_video_from_local_file
 from app.services.notification_service import create_notification
@@ -160,6 +161,8 @@ class VideoFolderEventHandler(FileSystemEventHandler):
                     return
 
                 # Check for duplicate
+                if IgnoredFile.query.filter_by(path=resolved_path).first():
+                    return
                 existing = Video.query.filter_by(local_file_path=resolved_path).first()
                 if existing:
                     logger.debug("Video already registered: %s", resolved_path)
@@ -323,7 +326,16 @@ def rescan_folder(folder_id: int, app=None) -> Tuple[int, Optional[str]]:
     added_count = 0
     for file_path in files_to_check:
         existing = Video.query.filter_by(local_file_path=file_path).first()
-        if existing:
+        if existing or IgnoredFile.query.filter_by(path=file_path).first():
+            continue
+
+        # A recently written file may still be copying or rendering.
+        settle = app.config.get("FOLDER_STABILITY_WAIT", 10) if app else 10
+        try:
+            recent = time.time() - os.path.getmtime(file_path) < settle
+        except OSError:
+            continue
+        if recent and not wait_for_file_stability(file_path, required_stable_checks=3, timeout=8.0):
             continue
 
         video, err = add_video_from_local_file(

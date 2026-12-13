@@ -50,7 +50,7 @@ def main():
     print("=" * 60)
     print("  Press Ctrl+C to stop the server.\n")
 
-    serve(app, host=host, port=port, threads=threads, channel_timeout=120)
+    serve(app, host=host, port=port, threads=threads, channel_timeout=120, max_request_body_size=64 * 1024 ** 3)
 
 
 if __name__ == "__main__":

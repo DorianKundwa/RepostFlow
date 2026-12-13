@@ -65,6 +65,11 @@ def create_app(config_override=None) -> Flask:
     # Blueprints                                                         #
     # ---------------------------------------------------------------- #
     _register_blueprints(app)
+    _register_template_context(app)
+
+    if app.config.get("TRUST_PROXY"):
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
     # ---------------------------------------------------------------- #
     # Security Hardening Headers                                         #
@@ -142,6 +147,8 @@ def _register_blueprints(app: Flask) -> None:
     from app.routes.settings import settings_bp
     from app.routes.auth import auth_bp
     from app.routes.oauth import oauth_bp
+    from app.routes.publish import publish_bp
+    from app.routes.analytics import analytics_bp
 
     app.register_blueprint(dashboard_bp)
     app.register_blueprint(channels_bp, url_prefix="/channels")
@@ -151,23 +158,90 @@ def _register_blueprints(app: Flask) -> None:
     app.register_blueprint(settings_bp, url_prefix="/settings")
     app.register_blueprint(auth_bp, url_prefix="/auth")
     app.register_blueprint(oauth_bp, url_prefix="/oauth")
+    app.register_blueprint(publish_bp, url_prefix="/publish")
+    app.register_blueprint(analytics_bp, url_prefix="/analytics")
 
 
+def _register_template_context(app: Flask) -> None:
+    """Give every page the notification menu data."""
+    from flask_login import current_user
+    from app.models import Notification
+
+    @app.context_processor
+    def notification_context():
+        if not current_user.is_authenticated:
+            return {}
+        query = Notification.query.filter_by(user_id=current_user.id, is_read=False)
+        return {
+            "unread_count": query.count(),
+            "notifications": query.order_by(Notification.created_at.desc()).limit(20).all(),
+        }
 
 def _migrate_database_schema(app: Flask) -> None:
-    """Safely apply lightweight schema migrations to existing SQLite tables if needed."""
-    try:
-        from sqlalchemy import text
-        with db.engine.connect() as conn:
-            # Check automation_rule columns
-            result = conn.execute(text("PRAGMA table_info(automation_rule);")).fetchall()
-            col_names = [row[1] for row in result]
-            if col_names and "prevent_duplicates" not in col_names:
-                conn.execute(text("ALTER TABLE automation_rule ADD COLUMN prevent_duplicates BOOLEAN NOT NULL DEFAULT 1;"))
-                conn.commit()
-                app.logger.info("Migrated schema: added prevent_duplicates column to automation_rule table.")
-    except Exception as exc:
-        app.logger.warning("Schema migration check notice: %s", exc)
+    """Add columns introduced after a database was created, then repair old data."""
+    from sqlalchemy import inspect, text
+
+    additions = {
+        "automation_rule": {"prevent_duplicates": "BOOLEAN NOT NULL DEFAULT 1"},
+        "video": {"content_hash": "VARCHAR(64)"},
+        "publishing_history": {"content_hash": "VARCHAR(64)", "source_youtube_id": "VARCHAR(255)"},
+        "upload_job": {
+            "category_id": "VARCHAR(10)",
+            "is_short": "BOOLEAN NOT NULL DEFAULT 0",
+            "made_for_kids": "BOOLEAN NOT NULL DEFAULT 0",
+            "contains_synthetic_media": "BOOLEAN NOT NULL DEFAULT 0",
+            "notify_subscribers": "BOOLEAN NOT NULL DEFAULT 1",
+            "set_thumbnail": "BOOLEAN NOT NULL DEFAULT 1",
+            "allow_duplicate": "BOOLEAN NOT NULL DEFAULT 0",
+            "metadata_locked": "BOOLEAN NOT NULL DEFAULT 0",
+            "batch_id": "VARCHAR(36)",
+            "publish_at": "DATETIME",
+            "not_before": "DATETIME",
+        },
+    }
+    added = []
+    inspector = inspect(db.engine)
+    with db.engine.begin() as conn:
+        for table, columns in additions.items():
+            existing = {c["name"] for c in inspector.get_columns(table)}
+            for name, ddl in columns.items():
+                if name not in existing:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+                    added.append(f"{table}.{name}")
+
+        if "upload_job.metadata_locked" in added:
+            conn.execute(text("UPDATE upload_job SET metadata_locked = 1 WHERE automation_rule_id IS NOT NULL"))
+
+        # Clear references to rows that no longer exist (IDs get reused).
+        for table, column, target in (
+            ("publishing_history", "video_id", "video"),
+            ("publishing_history", "upload_job_id", "upload_job"),
+            ("upload_job", "automation_rule_id", "automation_rule"),
+        ):
+            conn.execute(text(
+                f"UPDATE {table} SET {column} = NULL WHERE {column} IS NOT NULL "
+                f"AND {column} NOT IN (SELECT id FROM {target})"
+            ))
+
+    if added:
+        app.logger.info("Migrated schema: added %s", ", ".join(added))
+        _backfill_content_hashes()
+
+
+def _backfill_content_hashes() -> None:
+    """Fingerprint existing library files so duplicate detection covers them."""
+    from app.models import PublishingHistory, Video
+    from app.services.media_service import file_fingerprint
+
+    for video in Video.query.filter(Video.content_hash.is_(None)).all():
+        video.content_hash = file_fingerprint(video.local_file_path)
+    db.session.flush()
+    for record in PublishingHistory.query.filter(PublishingHistory.video_id.isnot(None)).all():
+        video = db.session.get(Video, record.video_id)
+        if video:
+            record.content_hash = record.content_hash or video.content_hash
+            record.source_youtube_id = record.source_youtube_id or video.youtube_video_id
+    db.session.commit()
 
 
 def _seed_default_settings(app: Flask) -> None:
@@ -186,6 +260,7 @@ def _seed_default_settings(app: Flask) -> None:
         ("auto_copy_thumbnail", "true", "Automatically copy thumbnail when reposting", "bool"),
         ("prevent_duplicate_uploads", "true", "Prevent uploading the same video multiple times to the same destination channel", "bool"),
         ("max_upload_retries", "3", "Maximum upload retry attempts", "int"),
+        ("max_daily_uploads_per_channel", "10", "Publish page: uploads per channel per 24 hours", "int"),
         ("log_level", app.config.get("LOG_LEVEL", "INFO"), "Logging level", "string"),
     ]
 

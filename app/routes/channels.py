@@ -23,7 +23,6 @@ from app.models import (
     ChannelRole,
     ConnectedAccount,
     YouTubeChannel,
-    Notification,
 )
 from app.services.channel_service import (
     disconnect_channel,
@@ -73,18 +72,6 @@ def _get_channel_or_404(channel_id: int) -> YouTubeChannel:
     )
 
 
-def _get_base_ctx():
-    """Context vars needed by base.html."""
-    unread = Notification.query.filter_by(user_id=current_user.id, is_read=False).count()
-    notifs = (
-        Notification.query
-        .filter_by(user_id=current_user.id, is_read=False)
-        .order_by(Notification.created_at.desc())
-        .limit(20).all()
-    )
-    return {"unread_count": unread, "notifications": notifs}
-
-
 # ------------------------------------------------------------------ #
 # Channel list                                                        #
 # ------------------------------------------------------------------ #
@@ -94,12 +81,10 @@ def _get_base_ctx():
 def index():
     channels = _get_user_channels()
     accounts = _get_user_accounts()
-    ctx = _get_base_ctx()
     return render_template(
         "channels.html",
         channels=channels,
         accounts=accounts,
-        **ctx,
     )
 
 

@@ -42,10 +42,16 @@ class BaseConfig:
     # SQLite default keeps the database inside /instance/ (not in source).
     _default_db = f"sqlite:///{(BASE_DIR / 'instance' / 'repostflow.db').as_posix()}"
     SQLALCHEMY_DATABASE_URI: str = os.environ.get("DATABASE_URL", _default_db)
+    # A relative SQLite path means "relative to the project folder".
+    if (SQLALCHEMY_DATABASE_URI.startswith("sqlite:///")
+            and ":memory:" not in SQLALCHEMY_DATABASE_URI
+            and not Path(SQLALCHEMY_DATABASE_URI[10:]).is_absolute()
+            and not SQLALCHEMY_DATABASE_URI[10:].startswith("/")):
+        SQLALCHEMY_DATABASE_URI = f"sqlite:///{(BASE_DIR / SQLALCHEMY_DATABASE_URI[10:]).as_posix()}"
     SQLALCHEMY_TRACK_MODIFICATIONS: bool = False
-    # Enables FK enforcement for SQLite. Ignored by PostgreSQL (always on).
+    # Upload threads write progress concurrently, so wait for locks.
     SQLALCHEMY_ENGINE_OPTIONS: dict = {
-        "connect_args": {"check_same_thread": False},
+        "connect_args": {"check_same_thread": False, "timeout": 30},
     }
 
     # ------------------------------------------------------------------ #
@@ -65,6 +71,7 @@ class BaseConfig:
         "https://www.googleapis.com/auth/youtube.readonly",   # read channel/video data
         "https://www.googleapis.com/auth/youtube.upload",     # upload videos
         "https://www.googleapis.com/auth/youtube.force-ssl",  # manage video metadata & thumbnails
+        "https://www.googleapis.com/auth/yt-analytics.readonly",  # watch time, subscribers
         "openid",
         "https://www.googleapis.com/auth/userinfo.email",
         "https://www.googleapis.com/auth/userinfo.profile",
@@ -111,6 +118,8 @@ class BaseConfig:
     # Security                                                             #
     # ------------------------------------------------------------------ #
     WTF_CSRF_ENABLED: bool = True
+    # Set TRUST_PROXY=1 when running behind Nginx or another reverse proxy.
+    TRUST_PROXY: bool = os.environ.get("TRUST_PROXY", "0") == "1"
     SESSION_COOKIE_HTTPONLY: bool = True
     SESSION_COOKIE_SAMESITE: str = "Lax"
 

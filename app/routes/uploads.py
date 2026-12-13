@@ -4,8 +4,11 @@ app/routes/uploads.py - Upload queue and publishing history routes.
 
 from __future__ import annotations
 
+import csv
+import io
 import logging
 from flask import (
+    Response,
     Blueprint,
     current_app,
     flash,
@@ -29,6 +32,7 @@ from app.models import (
 from app.services.upload_service import (
     cancel_job,
     execute_upload_job,
+    reset_for_retry,
     pause_job,
     resume_job,
     retry_job,
@@ -276,9 +280,7 @@ def retry_all_failed():
 
     count = 0
     for job in failed_jobs:
-        job.status = UploadStatus.PENDING
-        job.retry_count = 0
-        job.error_message = None
+        reset_for_retry(job)
         count += 1
 
     try:
@@ -322,19 +324,18 @@ def bulk_action():
     if action == "retry":
         for j in jobs:
             if j.status in (UploadStatus.FAILED, UploadStatus.PAUSED):
-                j.status = UploadStatus.PENDING
-                j.retry_count = 0
-                j.error_message = None
+                reset_for_retry(j)
                 count += 1
     elif action == "pause":
         for j in jobs:
-            if j.status in (UploadStatus.PENDING, UploadStatus.AWAITING_FILE):
+            if j.status in (UploadStatus.PENDING, UploadStatus.UPLOADING, UploadStatus.AWAITING_FILE):
                 j.status = UploadStatus.PAUSED
                 count += 1
     elif action == "resume":
         for j in jobs:
             if j.status == UploadStatus.PAUSED:
                 j.status = UploadStatus.PENDING
+                j.not_before = None
                 count += 1
     elif action == "cancel":
         for j in jobs:
@@ -364,9 +365,40 @@ def bulk_action():
 # JSON Status API for Dynamic Live Queue Updates                      #
 # ------------------------------------------------------------------ #
 
+@uploads_bp.route("/history.csv")
+@login_required
+def history_csv():
+    """Every published link, one row per video and channel."""
+    records = (
+        PublishingHistory.query
+        .join(YouTubeChannel, PublishingHistory.destination_channel_id == YouTubeChannel.id)
+        .join(ConnectedAccount, YouTubeChannel.connected_account_id == ConnectedAccount.id)
+        .filter(ConnectedAccount.user_id == current_user.id, PublishingHistory.upload_status == "completed")
+        .order_by(PublishingHistory.uploaded_at.desc())
+        .all()
+    )
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["published_at_utc", "channel", "title", "visibility", "link"])
+    for r in records:
+        title = r.video_title or ""
+        if title.startswith(("=", "+", "-", "@")):
+            title = "'" + title  # keep spreadsheets from running it as a formula
+        writer.writerow([
+            r.uploaded_at.strftime("%Y-%m-%d %H:%M") if r.uploaded_at else "",
+            r.destination_channel.channel_name, title, r.privacy_status, r.destination_video_url,
+        ])
+    return Response(
+        out.getvalue(), mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=repostflow_links.csv"},
+    )
+
+
 @uploads_bp.route("/api/status")
 @login_required
 def api_status():
+    """Active jobs, plus any job the page is showing (?ids=1,2) so it sees them finish."""
+    ids = [int(i) for i in request.args.get("ids", "").split(",") if i.isdigit()][:200]
     jobs = (
         UploadJob.query.join(
             YouTubeChannel, UploadJob.destination_channel_id == YouTubeChannel.id
@@ -379,7 +411,7 @@ def api_status():
                 UploadStatus.UPLOADING,
                 UploadStatus.PROCESSING,
                 UploadStatus.PAUSED,
-            ]),
+            ]) | UploadJob.id.in_(ids),
         )
         .all()
     )

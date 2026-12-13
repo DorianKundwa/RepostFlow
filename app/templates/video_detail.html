@@ -137,7 +137,7 @@
             </tr>
             <tr>
               <td class="text-muted">Frame Rate</td>
-              <td>{{ video.fps }} fps if video.fps else '—'</td>
+              <td>{{ video.fps ~ ' fps' if video.fps else '—' }}</td>
             </tr>
             <tr>
               <td class="text-muted">File Size</td>
@@ -278,7 +278,7 @@
     <div class="rf-panel mt-4 mb-4">
       <div class="rf-panel-header d-flex justify-content-between align-items-center">
         <span><i class="bi bi-broadcast-pin me-2 text-rf-red"></i>Destinations &amp; Publishing Status</span>
-        <span class="badge bg-success-subtle text-success small"><i class="bi bi-shield-check me-1"></i>Duplicate Protection Active</span>
+        <a href="{{ url_for('publish.index', video_id=video.id) }}" class="btn btn-sm btn-rf-primary"><i class="bi bi-send-fill me-1"></i>Publish to channels</a>
       </div>
       <div class="rf-panel-body p-0">
         {% if publishing_statuses %}

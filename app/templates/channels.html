@@ -264,7 +264,7 @@
             </a>
             <form method="POST"
                   action="{{ url_for('oauth.disconnect_account', account_id=acc.id) }}"
-                  onsubmit="return confirm('Disconnect {{ acc.email }}? All channels linked to this account will be deactivated.')">
+                  data-confirm="Disconnect {{ acc.email }}? All channels linked to this account will be deactivated.">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
               <button type="submit" class="btn btn-sm btn-outline-danger">
                 <i class="bi bi-x-circle me-1"></i>Disconnect Account

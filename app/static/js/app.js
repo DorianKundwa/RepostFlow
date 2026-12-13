@@ -26,6 +26,13 @@
     }, 6000);
   });
 
+  /* ---- Confirmations: names go in data-confirm, never into script ---- */
+  document.querySelectorAll('form[data-confirm]').forEach(function (form) {
+    form.addEventListener('submit', function (event) {
+      if (!window.confirm(form.dataset.confirm)) event.preventDefault();
+    });
+  });
+
   /* ---- Active nav link highlighting ---- */
   // Already handled server-side via Jinja2, but keep a client-side fallback.
   var currentPath = window.location.pathname;

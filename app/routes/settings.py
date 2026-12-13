@@ -33,7 +33,6 @@ from app.extensions import db
 from app.models import (
     ApplicationSetting,
     WatchedFolder,
-    Notification,
 )
 from app.services.folder_monitor import folder_monitor, rescan_folder
 from app.services.scheduler_service import scheduler_service
@@ -43,26 +42,11 @@ logger = logging.getLogger(__name__)
 settings_bp = Blueprint("settings", __name__)
 
 
-def _get_base_ctx():
-    """Retrieve common context variables required by base.html."""
-    unread = Notification.query.filter_by(user_id=current_user.id, is_read=False).count()
-    notifs = (
-        Notification.query
-        .filter_by(user_id=current_user.id, is_read=False)
-        .order_by(Notification.created_at.desc())
-        .limit(20)
-        .all()
-    )
-    return {"unread_count": unread, "notifications": notifs}
-
-
 @settings_bp.route("/")
 @login_required
 def index():
     settings = {s.key: s for s in ApplicationSetting.query.order_by(ApplicationSetting.key).all()}
     folders = WatchedFolder.query.filter_by(user_id=current_user.id).order_by(WatchedFolder.added_at.desc()).all()
-    ctx = _get_base_ctx()
-
     scheduler_status = {
         "is_running": scheduler_service.is_running(),
         "is_paused": scheduler_service.is_paused(),
@@ -74,7 +58,6 @@ def index():
         settings=settings,
         folders=folders,
         scheduler=scheduler_status,
-        **ctx,
     )
 
 
@@ -91,12 +74,27 @@ def update_general():
         "prevent_duplicate_uploads",
         "max_upload_retries",
     ]
+    limits = {
+        "max_concurrent_uploads": (1, 10),
+        "youtube_poll_interval": (60, 86400),
+        "max_upload_retries": (0, 10),
+        "max_daily_uploads_per_channel": (1, 100),
+    }
     for k in keys:
         if k in ("auto_copy_metadata", "auto_copy_thumbnail", "prevent_duplicate_uploads"):
             val = "true" if request.form.get(k) in ("true", "1", "on") else "false"
             ApplicationSetting.set(k, val)
         elif k in request.form:
-            ApplicationSetting.set(k, request.form[k].strip())
+            value = request.form[k].strip()
+            if k in limits:
+                low, high = limits[k]
+                try:
+                    value = str(max(low, min(high, int(value))))
+                except ValueError:
+                    continue
+            if k == "default_privacy" and value not in ("private", "unlisted", "public"):
+                continue
+            ApplicationSetting.set(k, value)
 
     # Reschedule background jobs with updated poll interval
     scheduler_service.reschedule_jobs(current_app._get_current_object())

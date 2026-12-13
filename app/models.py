@@ -28,6 +28,7 @@ from sqlalchemy import (
     UniqueConstraint,
     BigInteger,
     Float,
+    event,
 )
 from sqlalchemy.orm import relationship
 
@@ -317,6 +318,7 @@ class Video(db.Model):
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
     )
     notes = db.Column(Text, nullable=True)
+    content_hash = db.Column(String(64), nullable=True, index=True)  # duplicate detection
 
     # Relationships
     source_channel = relationship(
@@ -461,6 +463,18 @@ class UploadJob(db.Model):
         Enum(PrivacyStatus), default=PrivacyStatus.PRIVATE, nullable=False
     )
     upload_thumbnail_path = db.Column(String(2048), nullable=True)
+    category_id = db.Column(String(10), nullable=True)
+    is_short = db.Column(Boolean, default=False, nullable=False)
+    made_for_kids = db.Column(Boolean, default=False, nullable=False)
+    contains_synthetic_media = db.Column(Boolean, default=False, nullable=False)
+    notify_subscribers = db.Column(Boolean, default=True, nullable=False)
+    set_thumbnail = db.Column(Boolean, default=True, nullable=False)
+    allow_duplicate = db.Column(Boolean, default=False, nullable=False)
+    # True when upload_* fields are final: empty means empty, never "copy the original".
+    metadata_locked = db.Column(Boolean, default=False, nullable=False)
+    batch_id = db.Column(String(36), nullable=True, index=True)  # one multi-channel publish
+    publish_at = db.Column(DateTime(timezone=True), nullable=True)  # YouTube scheduled release (UTC)
+    not_before = db.Column(DateTime(timezone=True), nullable=True)  # retry/quota backoff (UTC)
     # Result
     destination_video_id = db.Column(String(255), nullable=True)
     destination_video_url = db.Column(String(2048), nullable=True)
@@ -502,6 +516,8 @@ class PublishingHistory(db.Model):
     destination_video_id = db.Column(String(255), nullable=True)
     destination_video_url = db.Column(String(2048), nullable=True)
     error_message = db.Column(Text, nullable=True)
+    content_hash = db.Column(String(64), nullable=True, index=True)
+    source_youtube_id = db.Column(String(255), nullable=True)
     uploaded_at = db.Column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
 
     # Relationships
@@ -584,3 +600,57 @@ class Notification(db.Model):
 
     def __repr__(self) -> str:
         return f"<Notification {self.id} [{self.type}] {self.title}>"
+
+
+# ------------------------------------------------------------------ #
+# 12. ChannelAnalytics                                                #
+# ------------------------------------------------------------------ #
+
+class ChannelAnalytics(db.Model):
+    """Last analytics snapshot per channel (cached to save API quota)."""
+    __tablename__ = "channel_analytics"
+
+    id = db.Column(Integer, primary_key=True)
+    channel_id = db.Column(
+        Integer, ForeignKey("youtube_channel.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    payload = db.Column(Text, nullable=False)  # JSON
+    fetched_at = db.Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+# ------------------------------------------------------------------ #
+# 13. IgnoredFile                                                     #
+# ------------------------------------------------------------------ #
+
+class IgnoredFile(db.Model):
+    """A watched-folder file the user removed from the library; never re-import it."""
+    __tablename__ = "ignored_file"
+
+    id = db.Column(Integer, primary_key=True)
+    path = db.Column(String(2048), unique=True, nullable=False)
+    created_at = db.Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+# ------------------------------------------------------------------ #
+# Reference cleanup                                                   #
+# SQLite does not enforce ON DELETE here and reuses integer IDs, so   #
+# stale references must be cleared or a new row would inherit them.   #
+# ------------------------------------------------------------------ #
+
+def _clear_reference(table, column, value, connection):
+    connection.execute(table.update().where(table.c[column] == value).values({column: None}))
+
+
+@event.listens_for(Video, "after_delete")
+def _video_deleted(mapper, connection, target):
+    _clear_reference(PublishingHistory.__table__, "video_id", target.id, connection)
+
+
+@event.listens_for(UploadJob, "after_delete")
+def _job_deleted(mapper, connection, target):
+    _clear_reference(PublishingHistory.__table__, "upload_job_id", target.id, connection)
+
+
+@event.listens_for(AutomationRule, "after_delete")
+def _rule_deleted(mapper, connection, target):
+    _clear_reference(UploadJob.__table__, "automation_rule_id", target.id, connection)

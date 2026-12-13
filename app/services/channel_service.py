@@ -180,7 +180,8 @@ def register_channel(
         ).first()
 
         if existing:
-            # Update metadata
+            # Update metadata; a reconnect may come from a different Google login
+            existing.connected_account_id = connected_account.id
             existing.channel_name = channel_data["channel_name"]
             existing.channel_url = channel_data["channel_url"]
             existing.thumbnail_url = channel_data["thumbnail_url"]

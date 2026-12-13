@@ -3,12 +3,12 @@ app/routes/dashboard.py - Overview dashboard.
 """
 
 from flask import Blueprint, render_template
-from flask_login import login_required, current_user
+from flask_login import login_required
 
 from app.extensions import db
 from app.models import (
     YouTubeChannel, Video, UploadJob, PublishingHistory,
-    Notification, ChannelRole, UploadStatus, VideoStatus
+    ChannelRole, UploadStatus, VideoStatus
 )
 
 dashboard_bp = Blueprint("dashboard", __name__)
@@ -28,7 +28,7 @@ def index():
         YouTubeChannel.is_active == True
     ).count()
     videos_detected = Video.query.count()
-    videos_published = UploadJob.query.filter_by(status=UploadStatus.COMPLETED).count()
+    videos_published = PublishingHistory.query.filter_by(upload_status="completed").count()
     pending_uploads = UploadJob.query.filter(
         UploadJob.status.in_([UploadStatus.PENDING, UploadStatus.UPLOADING, UploadStatus.PROCESSING])
     ).count()
@@ -52,12 +52,6 @@ def index():
     # --- Recent videos ---
     recent_videos = Video.query.order_by(Video.detected_at.desc()).limit(6).all()
 
-    # --- Unread notifications ---
-    notifications = Notification.query.filter_by(
-        user_id=current_user.id, is_read=False
-    ).order_by(Notification.created_at.desc()).limit(20).all()
-    unread_count = len(notifications)
-
     stats = {
         "total_channels": total_channels,
         "source_channels": source_channels,
@@ -75,6 +69,4 @@ def index():
         queue_preview=queue_preview,
         channels=channels,
         recent_videos=recent_videos,
-        notifications=notifications,
-        unread_count=unread_count,
     )

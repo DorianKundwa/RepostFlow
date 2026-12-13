@@ -137,7 +137,7 @@
                 </form>
 
                 <!-- Delete Rule -->
-                <form method="POST" action="{{ url_for('automation.delete', rule_id=r.id) }}" onsubmit="return confirm('Delete automation rule \'{{ r.name }}\'?')">
+                <form method="POST" action="{{ url_for('automation.delete', rule_id=r.id) }}" data-confirm="Delete automation rule {{ r.name }}?">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
                   <button type="submit" class="btn btn-outline-danger" title="Delete rule">
                     <i class="bi bi-trash"></i>
